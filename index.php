@@ -5,32 +5,69 @@ exigir_login();
 
 $db = db();
 $eu = eu();
-// Bloco pessoal do painel, independente das ocorrências da sprint.
-$db->exec("CREATE TABLE IF NOT EXISTS notas_painel (
-    dono TEXT PRIMARY KEY, texto TEXT NOT NULL DEFAULT '',
-    versao INTEGER NOT NULL DEFAULT 0, atualizado_em TEXT
+// Mural pessoal independente das semanas e da importação da planilha.
+header('Cache-Control: no-store');
+$db->exec("CREATE TABLE IF NOT EXISTS postits (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    dono TEXT NOT NULL, chave TEXT NOT NULL, texto TEXT NOT NULL,
+    cor INTEGER NOT NULL DEFAULT 0, versao INTEGER NOT NULL DEFAULT 1,
+    arquivado INTEGER NOT NULL DEFAULT 0, atualizado_em TEXT NOT NULL,
+    UNIQUE(dono,chave)
 )");
-$db->prepare('INSERT OR IGNORE INTO notas_painel (dono) VALUES (?)')->execute([$eu]);
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+// Uma única cópia do bloco antigo. O registro de origem fica preservado.
+if ($db->query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='notas_painel'")->fetchColumn()) {
+    $db->prepare("INSERT OR IGNORE INTO postits(dono,chave,texto,atualizado_em)
+        SELECT dono,'legado',texto,COALESCE(atualizado_em,?) FROM notas_painel
+        WHERE dono=? AND length(trim(texto))>0
+          AND NOT EXISTS (SELECT 1 FROM postits WHERE dono=notas_painel.dono AND chave='legado')")->execute([agora(),$eu]);
+}
+function mural_json(array $dados, int $status=200): never {
+    http_response_code($status);
     header('Content-Type: application/json; charset=utf-8');
-    header('Cache-Control: no-store');
-    if (empty($_SESSION['csrf'])) { http_response_code(403); exit('{}'); }
-    csrf_check();
-    $texto = $_POST['texto'] ?? null;
-    $versao = filter_var($_POST['versao'] ?? null, FILTER_VALIDATE_INT);
-    if (!is_string($texto) || !mb_check_encoding($texto, 'UTF-8') || mb_strlen($texto)>20000 || $versao===false || $versao<0) {
-        http_response_code(422); exit('{}');
-    }
-    $hora = agora();
-    $salvar = $db->prepare('UPDATE notas_painel SET texto=?, atualizado_em=?, versao=versao+1 WHERE dono=? AND versao=?');
-    $salvar->execute([str_replace("\r\n","\n",$texto), $hora, $eu, $versao]);
-    if ($salvar->rowCount() !== 1) { http_response_code(409); exit('{}'); }
-    echo json_encode(['versao'=>$versao+1,'hora'=>data_hora_br($hora)]);
+    echo json_encode($dados,JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);
     exit;
 }
-$lerNota=$db->prepare('SELECT * FROM notas_painel WHERE dono=?');
-$lerNota->execute([$eu]);
-$notaPainel=$lerNota->fetch();
+$consultaMural = $db->prepare('SELECT id,texto,cor,versao,arquivado,atualizado_em FROM postits WHERE dono=? ORDER BY id DESC');
+if ($_SERVER['REQUEST_METHOD']==='POST') {
+    if (empty($_SESSION['csrf'])) mural_json([],403);
+    csrf_check();
+    $op=$_POST['op'] ?? '';
+    $id=filter_var($_POST['id'] ?? 0,FILTER_VALIDATE_INT);
+    $versao=filter_var($_POST['versao'] ?? 0,FILTER_VALIDATE_INT);
+    $texto=$_POST['texto'] ?? '';
+    $cor=filter_var($_POST['cor'] ?? 0,FILTER_VALIDATE_INT);
+    $chave=$_POST['chave'] ?? '';
+    if (!in_array($op,['criar','editar','arquivar','restaurar'],true)) mural_json([],422);
+    if ($op!=='criar' && (!$id || !$versao)) mural_json([],422);
+    if ($op==='criar' || $op==='editar') {
+        if (!is_string($texto) || !mb_check_encoding($texto,'UTF-8') || trim($texto)==='' || mb_strlen($texto)>20000 ||
+            $cor===false || $cor<0 || $cor>3) mural_json([],422);
+        $texto=str_replace("\r\n","\n",$texto);
+    }
+    if ($op==='criar') {
+        if (!is_string($chave) || !preg_match('/^[a-f0-9]{32}$/D',$chave)) mural_json([],422);
+        $st=$db->prepare('INSERT OR IGNORE INTO postits(dono,chave,texto,cor,atualizado_em) VALUES (?,?,?,?,?)');
+        $st->execute([$eu,$chave,$texto,$cor,agora()]);
+        if (!$st->rowCount()) {
+            $repetido=$db->prepare('SELECT 1 FROM postits WHERE dono=? AND chave=? AND texto=? AND cor=?');
+            $repetido->execute([$eu,$chave,$texto,$cor]);
+            if (!$repetido->fetchColumn()) mural_json([],409);
+        }
+    } else {
+        if ($op==='editar') {
+            $st=$db->prepare('UPDATE postits SET texto=?,cor=?,atualizado_em=?,versao=versao+1 WHERE dono=? AND id=? AND versao=? AND arquivado=0');
+            $st->execute([$texto,$cor,agora(),$eu,$id,$versao]);
+        } else {
+            $st=$db->prepare('UPDATE postits SET arquivado=?,versao=versao+1 WHERE dono=? AND id=? AND versao=?');
+            $st->execute([$op==='arquivar'?1:0,$eu,$id,$versao]);
+        }
+        if (!$st->rowCount()) mural_json([],409);
+    }
+    $consultaMural->execute([$eu]);
+    mural_json(['notas'=>$consultaMural->fetchAll()]);
+}
+$consultaMural->execute([$eu]);
+$notasGerais=$consultaMural->fetchAll();
 
 $hoje = hoje();
 $seg = semana_painel();
@@ -97,89 +134,145 @@ cabecalho('Painel', 'painel');
   <?php endfor; ?>
 </div>
 
-<section class="card gerais" aria-labelledby="titulo-gerais">
-  <div class="gerais-top">
-    <h2 id="titulo-gerais"><?= icone('nota') ?> Anotações gerais</h2>
-    <div class="gerais-acoes">
-      <small class="muted" id="estado-gerais" role="status"><?= $notaPainel['atualizado_em'] ? 'Salvo '.h(data_hora_br($notaPainel['atualizado_em'])) : 'Salvamento automático' ?></small>
-      <button class="btn btn-lime" type="button" id="salvar-gerais" disabled>Salvar</button>
-    </div>
+<section class="card mural" aria-labelledby="mural-titulo">
+  <div class="mural-cab">
+    <h2 id="mural-titulo"><?= icone('nota') ?> Anotações gerais <span class="count" id="mural-total"></span></h2>
+    <button type="button" id="mural-arquivo" hidden></button>
   </div>
-  <textarea rows="3" id="texto-gerais" aria-labelledby="titulo-gerais" maxlength="20000"
-    data-versao="<?= (int)$notaPainel['versao'] ?>" data-token="<?= h(csrf_token()) ?>"
-    placeholder="Lembretes, ideias, links e assuntos para acompanhar…"><?= "\n".h($notaPainel['texto']) ?></textarea>
+  <form id="mural-form">
+    <textarea id="texto-gerais" name="texto" rows="2" maxlength="20000" required aria-label="Texto do post-it" placeholder="Anote uma ideia, um link ou um lembrete…"></textarea>
+    <div class="mural-base">
+      <div class="mural-cores" role="group" aria-label="Cor do post-it">
+        <button type="button" class="papel-0" aria-label="Amarelo" title="Amarelo" aria-pressed="true"></button>
+        <button type="button" class="papel-1" aria-label="Verde" title="Verde" aria-pressed="false"></button>
+        <button type="button" class="papel-2" aria-label="Azul" title="Azul" aria-pressed="false"></button>
+        <button type="button" class="papel-3" aria-label="Rosa" title="Rosa" aria-pressed="false"></button>
+      </div>
+      <div class="mural-botoes">
+        <button type="button" id="mural-cancelar" hidden>Cancelar edição</button>
+        <button type="submit" class="btn btn-lime" id="mural-salvar" disabled>Salvar</button>
+      </div>
+    </div>
+  </form>
+  <small class="muted" id="mural-aviso" role="status"></small>
+  <div id="mural-lista"></div>
 </section>
 <style>
-.gerais-top,.gerais-acoes{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-.gerais-top{justify-content:space-between;margin-bottom:12px}
-.gerais-top h2{margin:0}
-.gerais-acoes{margin-left:auto;justify-content:flex-end}
-.gerais-acoes button{font-size:13px;padding:7px 15px}
-.gerais-acoes button:disabled{background:var(--panel-3);color:var(--muted);cursor:default}
-.gerais small.erro{color:var(--red)}
-.gerais textarea{min-height:88px;resize:vertical;border-color:var(--line)}
-.gerais textarea:focus{border-color:var(--lime)}
+.mural-cab,.mural-base,.mural-botoes,.mural-cores,.mural-rodape{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.mural-cab,.mural-base,.mural-rodape{justify-content:space-between}
+.mural-cab{margin-bottom:14px}
+.mural h2{margin:0}
+#mural-form{border:1px solid var(--line);background:var(--panel-2);border-radius:14px;overflow:hidden}
+#mural-form:focus-within{border-color:var(--lime)}
+#texto-gerais{resize:vertical;min-height:65px;border:none;border-radius:0;background:transparent}
+.mural-base{padding:6px 12px 10px}
+.mural button:not(.btn){cursor:pointer;color:var(--muted);font:inherit;font-weight:600;font-size:13px;border:none;padding:4px;background:none}
+.mural button:not(.btn):hover{color:var(--text)}
+.mural .btn{padding:8px 22px;font-size:13px}
+.mural button:disabled{opacity:.5;cursor:default}
+.papel-0{--papel:#ffe88d}.papel-1{--papel:#c9ed9c}.papel-2{--papel:#b9ddff}.papel-3{--papel:#ffbfcd}
+.mural .mural-cores button{background:var(--papel);border-radius:50%;width:21px;height:21px;padding:0;color:#191b17}
+.mural-cores button[aria-pressed=true]{outline:1px solid var(--papel);outline-offset:3px}
+.mural-cores button[aria-pressed=true]:before{content:'✓';color:#1c2016;font-weight:800}
+.mural .mural-cores button:focus-visible{outline:2px solid white;outline-offset:3px}
+#mural-aviso:not(:empty){display:block;margin-top:10px}
+#mural-aviso.erro{color:var(--red)}
+#mural-lista:not(:empty){display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr));gap:14px;margin-top:16px}
+.bilhete{background:var(--papel);color:#1f251e;padding:16px;min-height:148px;display:flex;flex-direction:column;justify-content:space-between;border-radius:5px 5px 18px 5px;box-shadow:0 5px 10px #0002;min-width:0}
+.bilhete p{white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 18px;font-size:15px;font-weight:600;line-height:1.5;max-height:260px;overflow:auto;color:inherit}
+.mural-rodape{border-top:1px solid #1c201621;padding-top:8px;gap:4px;color:#232623b8}
+.mural-rodape time{font-size:11px;margin-right:auto}
+.mural .bilhete button:not(.btn){color:#202820;font-size:12px}
+.mural .bilhete button:hover{text-decoration:underline}
 </style>
 <script>
 (() => {
-  const campo=document.getElementById('texto-gerais'), botao=document.getElementById('salvar-gerais');
-  const estado=document.getElementById('estado-gerais');
-  let salvo=campo.defaultValue, versao=Number(campo.dataset.versao), enviando=false, espera, conflito=false;
-  let ultimo=estado.textContent;
-  function mostrar(msg,erro=false) {
-    estado.textContent=msg;
-    estado.classList.toggle('erro',erro);
-    botao.disabled=enviando || conflito || campo.value===salvo;
-    campo.dataset.pendente=(enviando || campo.value!==salvo) ? '1' : '0';
+  const get=id=>document.getElementById(id);
+  const campo=get('texto-gerais'),form=get('mural-form'),salvar=get('mural-salvar'),
+    cancelar=get('mural-cancelar'),arquivo=get('mural-arquivo'),aviso=get('mural-aviso'),lista=get('mural-lista');
+  const cores=Array.from(form.querySelectorAll('.mural-cores button'));
+  const token=<?= json_encode(csrf_token()) ?>;
+  let notas=<?= json_encode($notasGerais,JSON_HEX_TAG|JSON_HEX_AMP|JSON_INVALID_UTF8_SUBSTITUTE) ?>;
+  let cor=0,editando=null,enviando=false,arquivadas=false,ultima=null;
+  const pendente=()=>enviando || (editando ? (campo.value!==editando.texto || cor!==+editando.cor) : campo.value.length>0);
+  function mensagem(texto,erro=false){aviso.textContent=texto;aviso.classList.toggle('erro',erro)}
+  function atualizar(){
+    campo.dataset.pendente=pendente()?'1':'0';
+    salvar.disabled=enviando || !campo.value.trim() || (!!editando && !pendente());
+    salvar.textContent=enviando?'Salvando…':editando?'Salvar alterações':'Salvar';
+    cancelar.hidden=!editando;
+    campo.readOnly=enviando;
+    for(const b of document.querySelectorAll('.mural button:not(#mural-salvar)')) b.disabled=enviando;
+    cores.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===cor)));
   }
-  function agendar(){
-    clearTimeout(espera);
-    if (conflito || enviando) return;
-    if (campo.value===salvo) return mostrar(ultimo);
-    mostrar('Alterações pendentes');
-    espera=setTimeout(gravar,800);
+  function limpar(){editando=null;campo.value='';cor=0;ultima=null;atualizar()}
+  function botao(rotulo,acao){
+    const b=document.createElement('button');b.type='button';b.textContent=rotulo;
+    b.addEventListener('click',acao);return b;
   }
-  async function gravar(){
-    clearTimeout(espera);
-    if (enviando || conflito || campo.value===salvo) return;
-    const texto=campo.value;
-    enviando=true;
-    mostrar('Salvando…');
-    const abortar=new AbortController();
-    const prazo=setTimeout(()=>abortar.abort(),15000);
-    let erro='';
-    try {
-      const r=await fetch('index.php',{method:'POST',redirect:'manual',signal:abortar.signal,
-        body:new URLSearchParams({_t:campo.dataset.token,versao:String(versao),texto})});
-      if (r.status===409) {
-        conflito=true;
-        erro='Outra aba salvou uma versão. Copie seu texto antes de recarregar.';
-      } else if (r.status===403 || r.type==='opaqueredirect') {
-        erro='Sessão expirada. Copie o texto e entre novamente.';
-      } else {
-        if (!r.ok) throw Error();
-        const resposta=await r.json();
-        if (resposta.versao!==versao+1) throw Error();
-        salvo=texto;
-        versao=resposta.versao;
-        ultimo='Salvo '+resposta.hora;
+  function editar(n){
+    if(pendente() && !confirm('Descartar o texto em edição para abrir este post-it?'))return;
+    editando=n;campo.value=n.texto;cor=+n.cor;atualizar();mensagem('Editando post-it');campo.focus();
+  }
+  function render(){
+    const ativos=notas.filter(n=>!+n.arquivado).length;
+    if(ativos===notas.length)arquivadas=false;
+    get('mural-total').textContent=String(ativos);
+    arquivo.hidden=ativos===notas.length;
+    arquivo.textContent=arquivadas?'Voltar ao mural':'Arquivados ('+(notas.length-ativos)+')';
+    lista.replaceChildren();
+    for(const n of notas){
+      if(!!+n.arquivado!==arquivadas)continue;
+      const card=document.createElement('article'),p=document.createElement('p'),rodape=document.createElement('footer'),data=document.createElement('time');
+      card.className='bilhete papel-'+n.cor;p.textContent=n.texto;
+      rodape.className='mural-rodape';data.dateTime=n.atualizado_em.replace(' ','T');
+      data.textContent=n.atualizado_em.slice(8,10)+'/'+n.atualizado_em.slice(5,7)+' · '+n.atualizado_em.slice(11,16);
+      rodape.append(data);
+      if(!arquivadas)rodape.append(botao('Editar',()=>editar(n)));
+      rodape.append(botao(arquivadas?'Restaurar':'Arquivar',()=>enviar(arquivadas?'restaurar':'arquivar',n)));
+      card.append(p,rodape);lista.append(card);
+    }
+    atualizar();
+  }
+  async function enviar(op,n){
+    if(enviando)return;
+    const gravar=op==='criar'||op==='editar';
+    if(gravar && !campo.value.trim())return;
+    if(!gravar && editando && editando.id===n.id){mensagem('Conclua ou cancele a edição antes de arquivar.',true);return}
+    const dados=new URLSearchParams({_t:token,op,id:n?.id??0,versao:n?.versao??0});
+    if(gravar){
+      dados.set('texto',campo.value);dados.set('cor',cor);
+      if(op==='criar'){
+        if(!ultima || ultima.texto!==campo.value || ultima.cor!==cor){
+          const chave=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');
+          ultima={texto:campo.value,cor,chave};
+        }
+        dados.set('chave',ultima.chave);
       }
-    } catch(e) { erro='Não foi possível salvar. Tente de novo.'; }
-    finally { clearTimeout(prazo); enviando=false; }
-    if (erro) mostrar(erro,true);
-    else agendar();
+    }
+    enviando=true;atualizar();mensagem('Salvando…');
+    const abortar=new AbortController(),prazo=setTimeout(()=>abortar.abort(),15000);
+    try{
+      const r=await fetch('index.php',{method:'POST',body:dados,redirect:'manual',signal:abortar.signal});
+      if(r.type==='opaqueredirect'||r.status===403){mensagem('Sessão expirada. Copie seu texto antes de entrar novamente.',true);return}
+      if(r.status===409){mensagem('Este post-it mudou em outra aba. Copie seu texto e recarregue o painel.',true);return}
+      if(!r.ok)throw Error();
+      const result=await r.json();if(!Array.isArray(result.notas))throw Error();
+      notas=result.notas;
+      if(gravar){limpar();arquivadas=false}
+      if(op==='restaurar')arquivadas=false;
+      render();mensagem(({criar:'Post-it salvo.',editar:'Post-it atualizado.',arquivar:'Post-it arquivado.',restaurar:'Post-it restaurado.'})[op]);
+    }catch{mensagem('Não foi possível salvar. Tente novamente.',true)}
+    finally{clearTimeout(prazo);enviando=false;atualizar()}
   }
-  campo.addEventListener('input',agendar);
-  campo.addEventListener('blur',gravar);
-  campo.addEventListener('keydown',e=>{
-    if ((e.ctrlKey||e.metaKey) && ['s','Enter'].includes(e.key)) { e.preventDefault(); gravar(); }
-  });
-  botao.addEventListener('click',gravar);
-  document.addEventListener('visibilitychange',()=>{if(document.hidden) gravar()});
-  window.addEventListener('beforeunload',e=>{
-    if(enviando || campo.value!==salvo){e.preventDefault();e.returnValue='';}
-  });
-  agendar();
+  form.addEventListener('submit',e=>{e.preventDefault();enviar(editando?'editar':'criar',editando)});
+  campo.addEventListener('input',()=>{mensagem('');atualizar()});
+  campo.addEventListener('keydown',e=>{if((e.metaKey||e.ctrlKey)&&['s','Enter'].includes(e.key)){e.preventDefault();if(!salvar.disabled)form.requestSubmit()}});
+  cores.forEach((b,i)=>b.addEventListener('click',()=>{cor=i;atualizar()}));
+  cancelar.addEventListener('click',()=>{limpar();mensagem('')});
+  arquivo.addEventListener('click',()=>{arquivadas=!arquivadas;mensagem('');render()});
+  window.addEventListener('beforeunload',e=>{if(pendente()){e.preventDefault();e.returnValue=''}});
+  render();
 })();
 </script>
 
