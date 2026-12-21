@@ -24,6 +24,9 @@ try {
             FROM ocorrencias o JOIN demandas d ON o.demanda_id=d.id
             WHERE d.responsavel=? AND o.semana=? GROUP BY o.marcador ORDER BY etiqueta");
         $q->execute([eu(),segunda_de(hoje())]);
+        $notas=db()->prepare("SELECT COUNT(*) FROM ocorrencias o JOIN demandas d ON d.id=o.demanda_id WHERE d.responsavel=? AND trim(o.briefing)<>''");
+        $notas->execute([eu()]);
+        echo 'Células com briefing = '.$notas->fetchColumn().PHP_EOL;
         foreach ($q as $linha) echo $linha['etiqueta'].' = '.$linha['total'].PHP_EOL;
     }
 } catch (Throwable $e) {

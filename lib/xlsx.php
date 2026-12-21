@@ -169,11 +169,40 @@ class XlsxReader
         return $out;
     }
 
+    /** Notas clássicas do Excel, incluindo as exportadas pelo Google Sheets. */
+    private function notasDaAba(string $path): array
+    {
+        $dir = dirname($path);
+        $rels = $this->xml($dir . '/_rels/' . basename($path) . '.rels');
+        if ($rels === null) return [];
+        $notas = [];
+        foreach ($rels->Relationship as $rel) {
+            if (!str_ends_with((string)$rel['Type'], '/comments') || (string)$rel['TargetMode']==='External') continue;
+            $target = (string)$rel['Target'];
+            $partes = [];
+            foreach (explode('/', str_starts_with($target,'/') ? $target : $dir.'/'.$target) as $parte) {
+                if ($parte==='..') array_pop($partes);
+                elseif ($parte!=='' && $parte!=='.') $partes[]=$parte;
+            }
+            $xml=$this->xml(implode('/',$partes));
+            if ($xml===null) throw new RuntimeException('Não foi possível ler as notas da aba do Excel.');
+            foreach ($xml->xpath('//*[local-name()="comment"]') ?: [] as $nota) {
+                $ref=strtoupper(str_replace('$','',(string)$nota['ref']));
+                $texto='';
+                foreach ($nota->xpath('./*[local-name()="text"]//*[local-name()="t"]') ?: [] as $t) $texto.=(string)$t;
+                $texto=str_replace(["\r\n","\r","_x000D_\n","_x000D_"],"\n",$texto);
+                if (trim($texto)!=='') $notas[$ref]=$texto;
+            }
+        }
+        return $notas;
+    }
+
     private function lerAba(string $path): array
     {
         $x = $this->xml($path);
         if (!$x || !isset($x->sheetData)) return [];
         $cells = [];
+        $notas = $this->notasDaAba($path);
         $rowNum = 0;
         foreach ($x->sheetData->row as $row) {
             $rowNum = isset($row['r']) ? (int) $row['r'] : $rowNum + 1;
@@ -195,7 +224,7 @@ class XlsxReader
                 $v = trim(preg_replace('/\s+/u', ' ', $v));
                 $st = $this->xf[(int) ($c['s'] ?? 0)] ?? ['fill' => null, 'rgb' => null, 'strike' => false];
                 if ($v === '' && $st['fill'] === null) continue;
-                $cells[$rowNum][$col] = ['v' => $v, 'fill' => $st['fill'], 'rgb' => $st['rgb'], 'strike' => $st['strike']];
+                $cells[$rowNum][$col] = ['v' => $v, 'fill' => $st['fill'], 'rgb' => $st['rgb'], 'strike' => $st['strike'], 'briefing' => $notas[self::colLetra($col).$rowNum] ?? ''];
             }
         }
         // Mesclagens: replica o conteúdo da célula de origem

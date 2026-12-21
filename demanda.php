@@ -18,6 +18,24 @@ $coms   = $get('SELECT * FROM comentarios WHERE demanda_id = ? ORDER BY id');
 $checks = $get('SELECT * FROM checklist WHERE demanda_id = ? ORDER BY ordem, id');
 $hist   = $get('SELECT * FROM historico WHERE demanda_id = ? ORDER BY id DESC');
 $ocs    = $get('SELECT * FROM ocorrencias WHERE demanda_id = ? ORDER BY COALESCE(data, semana) DESC');
+// Há tarefas que aparecem em vários dias. Exibir cada texto uma única vez.
+$briefings=[];
+$priorizadas=$ocs;
+usort($priorizadas, static fn($a,$b)=>($b['semana']===semana_painel()) <=> ($a['semana']===semana_painel()));
+foreach ($priorizadas as $oc) {
+    $texto=$oc['briefing'] ?? '';
+    if (trim($texto)!=='') $briefings[$texto] ??= $oc;
+}
+function exibir_briefing(string $texto): string {
+    $partes=preg_split('~(https?://[^\\s<>"\']+)~iu',$texto,-1,PREG_SPLIT_DELIM_CAPTURE);
+    $html='';
+    foreach ($partes as $n=>$parte) {
+        if ($n%2===0) { $html.=h($parte); continue; }
+        $link=rtrim($parte,',.;!');
+        $html.='<a href="'.h($link).'" rel="noopener noreferrer" target="_blank">'.h($link).'</a>'.h(substr($parte,strlen($link)));
+    }
+    return $html;
+}
 $feitos = count(array_filter($checks, fn($k) => $k['feito']));
 $f = fn(string $acao, string $extra = '') => '<form method="post" action="acao.php?semana=' . semana_painel() . '" class="inline">' . csrf_field() . '<input type="hidden" name="id" value="' . $id . '"><input type="hidden" name="acao" value="' . $acao . '">' . $extra;
 $manual = $d['origem'] === 'manual';
@@ -45,6 +63,27 @@ cabecalho($d['titulo'], $d['responsavel'] === eu() ? 'minhas' : 'todas');
 
 <div class="dem">
   <div class="dem-main">
+    <?php if (!$manual): ?>
+    <section class="card" id="briefing">
+      <h2><?= icone('nota') ?> Briefing</h2>
+      <?php if (!$briefings): ?>
+        <p class="muted small">Nenhuma nota na planilha para esta demanda.</p>
+      <?php endif; ?>
+      <?php foreach ($briefings as $texto=>$fonte): ?>
+        <div class="brief-item">
+          <div class="brief-origem"><?= icone('sync') ?> <?= h($fonte['aba']) ?> · <?= h($fonte['celula']) ?> · <?= h(data_br($fonte['data'] ?: $fonte['semana'],true)) ?></div>
+          <div class="brief-texto"><?= exibir_briefing((string)$texto) ?></div>
+        </div>
+      <?php endforeach; ?>
+    </section>
+    <style>
+      .brief-item+.brief-item{border-top:1px solid var(--line);margin-top:18px;padding-top:18px}
+      .brief-origem{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--muted);margin-bottom:14px}
+      .brief-origem svg{width:14px;height:14px}
+      .brief-texto{border-left:3px solid var(--lime);padding:2px 0 2px 16px;white-space:pre-wrap;line-height:1.65;overflow-wrap:anywhere}
+      .brief-texto a{color:var(--lime);text-decoration:underline}
+    </style>
+    <?php endif; ?>
     <section class="card" id="descricao">
       <h2><?= icone('editar') ?> Descrição</h2>
       <?= $f('descricao') ?>

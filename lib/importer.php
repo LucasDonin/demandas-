@@ -128,6 +128,7 @@ class SprintParser
                         'fill' => $cel['fill'],
                         'riscada' => $cel['strike'] ? 1 : 0,
                         'aba' => $aba['nome'],
+                        'briefing' => $cel['briefing'] ?? '',
                         'celula' => XlsxReader::colLetra($c) . $r,
                     ];
                 }
@@ -252,6 +253,11 @@ class Importer
             $agora = agora();
             $autor = 'Planilha';
             $semanas = $p['semanas'];
+            if (!in_array('briefing', $db->query('PRAGMA table_info(ocorrencias)')->fetchAll(PDO::FETCH_COLUMN,1), true)) {
+                $db->exec("ALTER TABLE ocorrencias ADD COLUMN briefing TEXT NOT NULL DEFAULT ''");
+            }
+            $csv = strtolower(pathinfo($arquivo, PATHINFO_EXTENSION))==='csv';
+            $briefingsAntes = [];
             $dono = $db->quote(eu());
             $escopo = "demanda_id IN (SELECT id FROM demandas WHERE responsavel = $dono AND origem = 'planilha')";
 
@@ -263,9 +269,12 @@ class Importer
             $antes = [];
             if ($semanas) {
                 $in = implode(',', array_fill(0, count($semanas), '?'));
-                $st = $db->prepare("SELECT demanda_id, semana, data, recorrente, marcador FROM ocorrencias WHERE $escopo AND semana IN ($in)");
+                $st = $db->prepare("SELECT demanda_id, semana, data, recorrente, marcador, briefing FROM ocorrencias WHERE $escopo AND semana IN ($in)");
                 $st->execute($semanas);
-                foreach ($st as $o) $antes[$o['demanda_id']][self::rotulo($o)] = $o['marcador'];
+                foreach ($st as $o) {
+                    $antes[$o['demanda_id']][self::rotulo($o)] = $o['marcador'];
+                    if ($o['briefing']!=='') $briefingsAntes[$o['demanda_id']][self::rotulo($o)]=$o['briefing'];
+                }
                 $db->prepare("DELETE FROM ocorrencias WHERE $escopo AND semana IN ($in)")->execute($semanas);
                 $db->prepare("DELETE FROM ausencias WHERE responsavel = $dono AND semana IN ($in)")->execute($semanas);
             }
@@ -276,7 +285,7 @@ class Importer
 
             $sel = $db->prepare('SELECT * FROM demandas WHERE chave = ?');
             $ins = $db->prepare('INSERT INTO demandas (chave, titulo, responsavel, origem, tipo, marcador, riscada, criado_em, atualizado_em) VALUES (?,?,?,?,?,?,?,?,?)');
-            $insOc = $db->prepare('INSERT INTO ocorrencias (demanda_id, semana, data, recorrente, marcador, riscada, aba, celula, texto) VALUES (?,?,?,?,?,?,?,?,?)');
+            $insOc = $db->prepare('INSERT INTO ocorrencias (demanda_id, semana, data, recorrente, marcador, riscada, aba, celula, texto, briefing) VALUES (?,?,?,?,?,?,?,?,?,?)');
             $novas = 0; $atualizadas = 0; $tocadas = [];
 
             foreach ($grupos as $chave => $its) {
@@ -298,13 +307,18 @@ class Importer
                 $id = (int) $d['id'];
                 $tocadas[$id] = true;
                 $depois = [];
+                $briefingsDepois = [];
                 foreach ($its as $it) {
-                    $insOc->execute([$id, $it['semana'], $it['data'], $it['recorrente'], $it['marcador'], $it['riscada'], $it['aba'], $it['celula'], $it['titulo']]);
+                    $rotulo = self::rotulo($it);
+                    $briefing = $csv ? ($briefingsAntes[$id][$rotulo] ?? '') : ($it['briefing'] ?? '');
+                    if ($briefing!=='') $briefingsDepois[$rotulo]=$briefing;
+                    $insOc->execute([$id, $it['semana'], $it['data'], $it['recorrente'], $it['marcador'], $it['riscada'], $it['aba'], $it['celula'], $it['titulo'], $briefing]);
                     $depois[self::rotulo($it)] = $it;
                 }
                 if (!empty($d['novo'])) continue;
 
                 $mud = [];
+                if ($briefingsDepois != ($briefingsAntes[$id] ?? [])) $mud[] = 'briefing atualizado';
                 $add = array_diff_key($depois, $antes[$id] ?? []);
                 $rem = array_diff_key($antes[$id] ?? [], $depois);
                 foreach (array_intersect_key($depois, $antes[$id] ?? []) as $k=>$it) {
