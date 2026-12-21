@@ -10,7 +10,7 @@ $id = (int) ($_POST['id'] ?? 0);
 $st = $db->prepare('SELECT * FROM demandas WHERE id = ? AND responsavel = ?');
 $st->execute([$id,eu()]);
 $d = $st->fetch();
-if (!$d) { flash('Demanda não encontrada.', 'erro'); voltar('demandas.php'); }
+if (!$d) { flash('Demanda não encontrada.', 'erro'); voltar(em_semana('demandas.php')); }
 
 $acao = $_POST['acao'] ?? '';
 $ancora = '';
@@ -145,8 +145,8 @@ switch ($acao) {
         if ($d['origem'] === 'manual') {
             $db->prepare('DELETE FROM demandas WHERE id = ?')->execute([$id]);
             flash('Demanda excluída.');
-            voltar('demandas.php');
+            voltar(em_semana('demandas.php'));
         }
         break;
 }
-voltar('demanda.php?id=' . $id . $ancora);
+voltar(em_semana('demanda.php?id=' . $id) . $ancora);

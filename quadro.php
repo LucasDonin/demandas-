@@ -33,23 +33,26 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
         $db->rollBack();
         flash('Não foi possível salvar. Tente novamente.','erro');
     }
-    voltar('quadro.php');
+    voltar(em_semana('quadro.php'));
 }
-$q=$db->prepare("SELECT d.*, COALESCE((SELECT SUM(COALESCE(fim,?)-inicio) FROM tempos WHERE demanda_id=d.id),0) segundos FROM demandas d WHERE responsavel=? AND (origem='manual' OR na_planilha=1) AND status!='cancelada' ORDER BY CASE d.marcador WHEN 'Prioridade I' THEN 0 WHEN 'Prioridade II' THEN 1 WHEN 'Atrasado' THEN 2 WHEN 'Postergado' THEN 4 ELSE 3 END,prioridade='alta' DESC, prazo IS NULL, prazo, atualizado_em DESC");
+preparar_pauta();
+$q=$db->prepare("SELECT d.*, COALESCE((SELECT SUM(COALESCE(fim,?)-inicio) FROM tempos WHERE demanda_id=d.id),0) segundos FROM pauta d WHERE responsavel=? AND (origem='manual' OR na_planilha=1) AND status!='cancelada' ORDER BY CASE d.marcador WHEN 'Prioridade I' THEN 0 WHEN 'Prioridade II' THEN 1 WHEN 'Atrasado' THEN 2 WHEN 'Postergado' THEN 4 ELSE 3 END,prioridade='alta' DESC, prazo IS NULL, prazo, atualizado_em DESC");
 $q->execute([time(),eu()]);
 $lista=[];
 foreach($q as $d) $lista[$d['status']][]=$d;
 cabecalho('Kanban','quadro');
 ?>
 <div class="page-head"><div><h1>Meu quadro</h1><p class="muted"><?= h(eu()) ?> · Prioridade I e II aparecem primeiro. Arraste para mudar a etapa.</p></div></div>
+<?php navegar_semana(); ?>
+<?php if(!$lista): ?><p class="vazio">Ainda não há demandas para esta semana.</p><?php endif; ?>
 <div class="board">
 <?php foreach($etapas as $k=>$nome): ?>
 <section data-col="<?= $k ?>"><h2><?= h($nome) ?> <span><?= count($lista[$k]??[]) ?></span></h2>
 <?php foreach($lista[$k]??[] as $d): ?>
 <form class="ticket" method="post" draggable="true">
 <?= csrf_field() ?><input type="hidden" name="id" value="<?= (int)$d['id'] ?>"><input type="hidden" name="de" value="<?= $k ?>">
-<small>#<?= (int)$d['id'] ?> <?= chip_marcador($d['marcador']) ?></small>
-<a href="demanda.php?id=<?= (int)$d['id'] ?>"><?= h($d['titulo']) ?></a>
+<small><?= h(data_br($d['primeira_data'],true)) ?><?= $d['primeira_data']!==$d['ultima_data'] ? ' a '.h(data_br($d['ultima_data'],true)) : '' ?> · <?= chip_marcador($d['marcador']) ?></small>
+<a href="demanda.php?semana=<?= semana_painel() ?>&amp;id=<?= (int)$d['id'] ?>"><?= h($d['titulo']) ?></a>
 <?php if($d['prazo']): ?><small class="<?= $d['prazo']<hoje() && $k!='concluida'?'vencido':'' ?>">Prazo <?= h(data_br($d['prazo'])) ?></small><?php endif; ?>
 <progress max="100" value="<?= (int)$d['progresso'] ?>"></progress>
 <div><select aria-label="Etapa de <?= h($d['titulo']) ?>" name="status"><?php foreach($etapas as $v=>$n): ?><option value="<?= $v ?>" <?= $k===$v?'selected':'' ?>><?= h($n) ?></option><?php endforeach; ?></select><button class="btn" name="op" value="mover">Mover</button></div>

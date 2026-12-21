@@ -3,6 +3,7 @@ require __DIR__ . '/lib/bootstrap.php';
 exigir_login();
 
 $db = db();
+preparar_pauta();
 $pessoa = eu();
 $status = $_GET['status'] ?? 'abertas';
 $marc   = $_GET['marcador'] ?? '';
@@ -46,6 +47,7 @@ cabecalho($todas ? 'Todas as demandas' : 'Minhas demandas', $pessoa === eu() ? '
   <p class="muted"><?= count($lista) ?> <?= count($lista) === 1 ? 'demanda' : 'demandas' ?><?= $busca !== '' ? ' para "' . h($busca) . '"' : '' ?></p></div>
 </div>
 
+<?php navegar_semana(); ?>
 <div class="filtros">
 
   <div class="seg">
@@ -54,7 +56,7 @@ cabecalho($todas ? 'Todas as demandas' : 'Minhas demandas', $pessoa === eu() ? '
     <a class="<?= $status === 'todos' ? 'on' : '' ?>" href="<?= h($url(['status' => 'todos'])) ?>">Todos</a>
   </div>
   <form method="get" class="selects">
-    <?php foreach (['pessoa' => $pessoa, 'status' => $status, 'q' => $busca, 'filtro' => $filtro] as $k => $v): if ($v !== ''): ?><input type="hidden" name="<?= $k ?>" value="<?= h($v) ?>"><?php endif; endforeach; ?>
+    <?php foreach (['semana'=>semana_painel(), 'pessoa' => $pessoa, 'status' => $status, 'q' => $busca, 'filtro' => $filtro] as $k => $v): if ($v !== ''): ?><input type="hidden" name="<?= $k ?>" value="<?= h($v) ?>"><?php endif; endforeach; ?>
     <select name="marcador" onchange="this.form.submit()">
       <option value="">Todos os marcadores</option>
       <?php foreach (array_keys(cfg('marcadores')) as $m): ?><option <?= $marc === $m ? 'selected' : '' ?>><?= h($m) ?></option><?php endforeach; ?>
@@ -63,7 +65,7 @@ cabecalho($todas ? 'Todas as demandas' : 'Minhas demandas', $pessoa === eu() ? '
     <select name="ordem" onchange="this.form.submit()">
       <?php foreach ($ordens as $k => $o): ?><option value="<?= $k ?>" <?= $ordem === $k ? 'selected' : '' ?>>Ordenar: <?= h($o[0]) ?></option><?php endforeach; ?>
     </select>
-    <?php if ($filtro || $busca !== '' || $marc !== ''): ?><a class="btn btn-ghost" href="demandas.php?pessoa=<?= h(urlencode($pessoa)) ?>">Limpar filtros</a><?php endif; ?>
+    <?php if ($filtro || $busca !== '' || $marc !== ''): ?><a class="btn btn-ghost" href="demandas.php?semana=<?= semana_painel() ?>&amp;pessoa=<?= h(urlencode($pessoa)) ?>">Limpar filtros</a><?php endif; ?>
   </form>
 </div>
 

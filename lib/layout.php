@@ -1,6 +1,68 @@
 <?php
 declare(strict_types=1);
 
+
+// A semana é indicada na URL. Cada aba pode consultar uma sprint diferente.
+function semana_painel(): string {
+    $v=$_GET['semana'] ?? '';
+    if (!is_string($v) || !preg_match('/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/D',$v) || date('Y-m-d',strtotime($v) ?: 0)!==$v) $v=hoje();
+    return segunda_de($v);
+}
+function em_semana(string $url): string {
+    return $url.(str_contains($url,'?')?'&':'?').'semana='.semana_painel();
+}
+function navegar_semana(): void {
+    $s=semana_painel();
+    $atual=segunda_de(hoje());
+    $link=static fn($data)=>h('?'.http_build_query(array_merge(array_intersect_key($_GET,array_flip(['q','status','ordem','marcador','filtro'])),['semana'=>$data])));
+    ?>
+    <style>
+    .sprint-nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:18px;background:var(--panel);border-radius:16px;padding:12px 16px}
+    .sprint-nav strong{font-size:16px;margin-right:auto;display:flex;gap:10px;align-items:center}
+    .sprint-nav strong svg{color:var(--lime)}
+    .sprint-nav .btn{padding:8px 12px}
+    .sprint-nav .agora{color:var(--lime);background:var(--panel-2)}
+    .sprint-nav .passos{display:flex;gap:6px}
+    @media(max-width:590px){.sprint-nav strong{width:100%}.sprint-nav .passos{width:100%;justify-content:space-between}}
+    </style>
+    <nav class="sprint-nav" aria-label="Navegar entre semanas">
+      <strong><?= icone('agenda') ?><?= h(data_br($s).' a '.data_br(mais_dias($s,6))) ?></strong>
+      <div class="passos">
+        <a class="btn" aria-label="Semana anterior" title="Semana anterior" href="<?= $link(mais_dias($s,-7)) ?>"><?= icone('seta-e') ?></a>
+        <a class="btn <?= $s===$atual?'agora':'' ?>" href="<?= $link($atual) ?>">Semana atual</a>
+        <a class="btn" aria-label="Próxima semana" title="Próxima semana" href="<?= $link(mais_dias($s,7)) ?>"><?= icone('seta-d') ?></a>
+      </div>
+    </nav>
+    <?php
+}
+
+// Projeção temporária. Não modifica as tarefas nem duplica registros da sprint.
+function preparar_pauta(): void {
+    static $pronta=false;
+    if ($pronta) return;
+    $db=db();
+    $ini=$db->quote(semana_painel());
+    $fim=$db->quote(mais_dias(semana_painel(),6));
+    $agora=$db->quote(hoje());
+    $dono=$db->quote(eu());
+    $db->exec("CREATE TEMP VIEW pauta AS
+      WITH dias AS (
+        SELECT demanda_id,data,marcador,id FROM ocorrencias WHERE semana=$ini
+        UNION ALL
+        SELECT id,COALESCE(prazo,substr(criado_em,1,10)),marcador,0 FROM demandas
+        WHERE origem='manual' AND COALESCE(prazo,substr(criado_em,1,10)) BETWEEN $ini AND $fim
+      ), limites AS (
+        SELECT demanda_id,min(data) primeiro,max(data) ultimo FROM dias GROUP BY demanda_id
+      )
+      SELECT d.id,d.chave,d.titulo,d.responsavel,d.origem,d.tipo,d.status,d.prioridade,d.progresso,d.prazo,
+        (SELECT x.marcador FROM dias x WHERE x.demanda_id=d.id
+         ORDER BY x.data >= $agora DESC,CASE WHEN x.data >= $agora THEN x.data END,x.data DESC,x.id LIMIT 1) marcador,
+        d.riscada,d.na_planilha,l.primeiro primeira_data,l.ultimo ultima_data,d.descricao,d.criado_em,d.atualizado_em
+      FROM demandas d JOIN limites l ON l.demanda_id=d.id
+      WHERE d.responsavel=$dono AND (d.origem='manual' OR d.na_planilha=1)");
+    $pronta=true;
+}
+
 function icone(string $n): string
 {
     $p = [
@@ -56,10 +118,10 @@ function cabecalho(string $titulo, string $ativo = ''): void
 <body>
 <div class="app">
   <aside class="side">
-    <a class="logo" href="index.php"><span class="logo-mark"><?= icone('check') ?></span><span>Demandas</span></a>
+    <a class="logo" href="index.php?semana=<?= semana_painel() ?>"><span class="logo-mark"><?= icone('check') ?></span><span>Demandas</span></a>
     <nav>
       <?php foreach ($nav as $k => [$url, $rot]): ?>
-        <a href="<?= h($url) ?>" class="<?= $ativo === $k ? 'on' : '' ?>"><?= icone($k) ?><span><?= h($rot) ?></span></a>
+        <a href="<?= h(em_semana($url)) ?>" class="<?= $ativo === $k ? 'on' : '' ?>"><?= icone($k) ?><span><?= h($rot) ?></span></a>
       <?php endforeach; ?>
     </nav>
     <div class="side-foot">
@@ -76,13 +138,13 @@ function cabecalho(string $titulo, string $ativo = ''): void
     <header class="top">
       <form class="busca" action="demandas.php" method="get">
         <?= icone('busca') ?>
-        <input type="hidden" name="status" value="todos">
+        <input type="hidden" name="semana" value="<?= semana_painel() ?>"><input type="hidden" name="status" value="todos">
         <input name="q" placeholder="Buscar demanda, anotação ou comentário" value="<?= h($_GET['q'] ?? '') ?>">
       </form>
-      <a class="btn btn-lime" href="nova.php"><?= icone('mais') ?> Nova demanda</a>
+      <a class="btn btn-lime" href="nova.php?semana=<?= semana_painel() ?>"><?= icone('mais') ?> Nova demanda</a>
     </header>
     <?php $rodando=db()->query('SELECT d.id,d.titulo,t.inicio FROM tempos t JOIN demandas d ON d.id=t.demanda_id WHERE t.fim IS NULL AND d.responsavel='.db()->quote(eu()))->fetch(); if ($rodando): ?>
-    <form class="rodando" method="post" action="quadro.php"><?= csrf_field() ?><input type="hidden" name="id" value="<?= (int)$rodando['id'] ?>"><a href="demanda.php?id=<?= (int)$rodando['id'] ?>"><?= h($rodando['titulo']) ?></a><strong data-tempo="<?= max(0,time()-$rodando['inicio']) ?>"></strong><button class="btn" name="op" value="parar">Parar</button></form>
+    <form class="rodando" method="post" action="quadro.php?semana=<?= semana_painel() ?>"><?= csrf_field() ?><input type="hidden" name="id" value="<?= (int)$rodando['id'] ?>"><a href="demanda.php?semana=<?= semana_painel() ?>&amp;id=<?= (int)$rodando['id'] ?>"><?= h($rodando['titulo']) ?></a><strong data-tempo="<?= max(0,time()-$rodando['inicio']) ?>"></strong><button class="btn" name="op" value="parar">Parar</button></form>
     <?php endif; ?>
     <?php if ($f): ?><div class="flash flash-<?= h($f[1]) ?>"><?= h($f[0]) ?></div><?php endif; ?>
 <?php
@@ -98,11 +160,13 @@ function rodape(): void
 <script>
 (() => {
  let editando=false, arrastando=false;
- document.addEventListener('input',()=>editando=true);
+ document.addEventListener('input',e=>{if(e.target.id!=='texto-gerais') editando=true;});
  document.addEventListener('dragstart',()=>arrastando=true);
  document.addEventListener('dragend',()=>arrastando=false);
  const inicio=Date.now();
  function atualizar(){
+   const notas=document.getElementById('texto-gerais');
+   if (notas && (notas===document.activeElement || notas.dataset.pendente==='1')) return;
    if (!document.hidden && !editando && !arrastando && Date.now()-inicio>=300000) location.reload();
  }
  setInterval(atualizar,15000);
@@ -123,7 +187,7 @@ function linha_demanda(array $d, bool $mostrarPessoa = false): string
     if (!empty($d['proxima'])) $quando = 'Próx. ' . data_br($d['proxima'], true);
     elseif ($d['ultima_data']) $quando = 'Últ. ' . data_br($d['ultima_data'], true);
     ob_start(); ?>
-    <a class="row <?= $d['status'] === 'concluida' || $d['status'] === 'cancelada' ? 'row-feita' : '' ?>" href="demanda.php?id=<?= (int) $d['id'] ?>">
+    <a class="row <?= $d['status'] === 'concluida' || $d['status'] === 'cancelada' ? 'row-feita' : '' ?>" href="demanda.php?semana=<?= semana_painel() ?>&amp;id=<?= (int) $d['id'] ?>">
       <span class="row-dot" style="--c:<?= h(cor_marcador($d['marcador'])) ?>"></span>
       <span class="row-main">
         <span class="row-tit"><?= h($d['titulo']) ?></span>
@@ -151,12 +215,14 @@ function linha_demanda(array $d, bool $mostrarPessoa = false): string
 /** SQL base com contadores para listas. */
 function sql_demandas(string $where = '1', string $order = 'd.atualizado_em DESC'): string
 {
+    preparar_pauta();
     $hoje = db()->quote(hoje());
+    $inicio = db()->quote(semana_painel());
     return "SELECT d.*,
         (SELECT COUNT(*) FROM notas n WHERE n.demanda_id = d.id) AS n_notas,
         (SELECT COUNT(*) FROM comentarios c WHERE c.demanda_id = d.id) AS n_coment,
         (SELECT COUNT(*) FROM checklist k WHERE k.demanda_id = d.id) AS n_check,
         (SELECT COUNT(*) FROM checklist k WHERE k.demanda_id = d.id AND k.feito = 1) AS n_feito,
-        (SELECT MIN(o.data) FROM ocorrencias o WHERE o.demanda_id = d.id AND o.data >= $hoje) AS proxima
-      FROM demandas d WHERE $where ORDER BY $order";
+        (SELECT MIN(o.data) FROM ocorrencias o WHERE o.demanda_id = d.id AND o.data >= $hoje AND o.semana=$inicio) AS proxima
+      FROM pauta d WHERE $where ORDER BY $order";
 }

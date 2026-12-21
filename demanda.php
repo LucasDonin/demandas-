@@ -8,6 +8,10 @@ $st = $db->prepare('SELECT * FROM demandas WHERE id = ? AND responsavel = ?');
 $st->execute([$id,eu()]);
 $d = $st->fetch();
 if (!$d) { flash('Demanda não encontrada.', 'erro'); voltar('demandas.php'); }
+preparar_pauta();
+$sem = $db->prepare('SELECT marcador FROM pauta WHERE id=?');
+$sem->execute([$id]);
+if ($item=$sem->fetch()) $d['marcador']=$item['marcador'];
 $get = function (string $sql) use ($db, $id) { $s = $db->prepare($sql); $s->execute([$id]); return $s->fetchAll(); };
 $notas  = $get('SELECT * FROM notas WHERE demanda_id = ? ORDER BY fixada DESC, id DESC');
 $coms   = $get('SELECT * FROM comentarios WHERE demanda_id = ? ORDER BY id');
@@ -15,7 +19,7 @@ $checks = $get('SELECT * FROM checklist WHERE demanda_id = ? ORDER BY ordem, id'
 $hist   = $get('SELECT * FROM historico WHERE demanda_id = ? ORDER BY id DESC');
 $ocs    = $get('SELECT * FROM ocorrencias WHERE demanda_id = ? ORDER BY COALESCE(data, semana) DESC');
 $feitos = count(array_filter($checks, fn($k) => $k['feito']));
-$f = fn(string $acao, string $extra = '') => '<form method="post" action="acao.php" class="inline">' . csrf_field() . '<input type="hidden" name="id" value="' . $id . '"><input type="hidden" name="acao" value="' . $acao . '">' . $extra;
+$f = fn(string $acao, string $extra = '') => '<form method="post" action="acao.php?semana=' . semana_painel() . '" class="inline">' . csrf_field() . '<input type="hidden" name="id" value="' . $id . '"><input type="hidden" name="acao" value="' . $acao . '">' . $extra;
 $manual = $d['origem'] === 'manual';
 
 cabecalho($d['titulo'], $d['responsavel'] === eu() ? 'minhas' : 'todas');
