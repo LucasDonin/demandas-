@@ -7,8 +7,8 @@ csrf_check();
 
 $db = db();
 $id = (int) ($_POST['id'] ?? 0);
-$st = $db->prepare('SELECT * FROM demandas WHERE id = ?');
-$st->execute([$id]);
+$st = $db->prepare('SELECT * FROM demandas WHERE id = ? AND responsavel = ?');
+$st->execute([$id,eu()]);
 $d = $st->fetch();
 if (!$d) { flash('Demanda não encontrada.', 'erro'); voltar('demandas.php'); }
 

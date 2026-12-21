@@ -31,7 +31,7 @@ cabecalho('Importar planilha', 'importar');
 <div class="grid g2">
   <section class="card">
     <h2><?= icone('sync') ?> Direto do Google Sheets</h2>
-    <p class="muted">Busca a planilha pelo link configurado. Funciona enquanto ela estiver compartilhada como "qualquer pessoa com o link pode ver". O sistema também tenta sozinho a cada <?= h(cfg('auto_sync_horas')) ?> h quando você abre o painel.</p>
+    <p class="muted">Apenas a pauta de <?= h(eu()) ?> é importada. O painel, a agenda, o Kanban e a lista consultam a planilha a cada 5 minutos enquanto visíveis e sem edições em andamento. Use Sincronizar para atualizar agora. A planilha original não é alterada.</p>
     <form method="post"><?= csrf_field() ?><input type="hidden" name="acao" value="link">
       <button class="btn btn-lime" type="submit"><?= icone('sync') ?> Sincronizar agora</button>
     </form>

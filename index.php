@@ -1,7 +1,7 @@
 <?php
 require __DIR__ . '/lib/bootstrap.php';
 exigir_login();
-auto_sync();
+
 
 $db = db();
 $eu = eu();
@@ -10,21 +10,21 @@ $seg = segunda_de($hoje);
 $abertos = "'" . implode("','", STATUS_ABERTOS) . "'";
 $q = fn(string $sql, array $p = []) => (function () use ($db, $sql, $p) { $s = $db->prepare($sql); $s->execute($p); return $s; })();
 
-$nAbertas   = (int) $q("SELECT COUNT(*) FROM demandas WHERE responsavel = ? AND status IN ($abertos)", [$eu])->fetchColumn();
-$nAndamento = (int) $q("SELECT COUNT(*) FROM demandas WHERE responsavel = ? AND status = 'andamento'", [$eu])->fetchColumn();
-$nAguard    = (int) $q("SELECT COUNT(*) FROM demandas WHERE responsavel = ? AND status = 'aguardando'", [$eu])->fetchColumn();
-$nSemana    = (int) $q("SELECT COUNT(DISTINCT d.id) FROM demandas d JOIN ocorrencias o ON o.demanda_id = d.id WHERE d.responsavel = ? AND o.semana = ?", [$eu, $seg])->fetchColumn();
-$nSemanaOk  = (int) $q("SELECT COUNT(DISTINCT d.id) FROM demandas d JOIN ocorrencias o ON o.demanda_id = d.id WHERE d.responsavel = ? AND o.semana = ? AND d.status IN ('concluida','cancelada')", [$eu, $seg])->fetchColumn();
+$nAbertas   = (int) $q("SELECT COUNT(*) FROM demandas WHERE responsavel = ? AND (origem='manual' OR na_planilha=1) AND status IN ($abertos)", [$eu])->fetchColumn();
+$nAndamento = (int) $q("SELECT COUNT(*) FROM demandas WHERE responsavel = ? AND (origem='manual' OR na_planilha=1) AND status = 'andamento'", [$eu])->fetchColumn();
+$nAguard    = (int) $q("SELECT COUNT(*) FROM demandas WHERE responsavel = ? AND (origem='manual' OR na_planilha=1) AND status = 'aguardando'", [$eu])->fetchColumn();
+$nSemana    = (int) $q("SELECT COUNT(DISTINCT d.id) FROM demandas d JOIN ocorrencias o ON o.demanda_id = d.id WHERE d.responsavel = ? AND o.semana = ? AND d.status <> 'cancelada'", [$eu, $seg])->fetchColumn();
+$nSemanaOk  = (int) $q("SELECT COUNT(DISTINCT d.id) FROM demandas d JOIN ocorrencias o ON o.demanda_id = d.id WHERE d.responsavel = ? AND o.semana = ? AND d.status = 'concluida'", [$eu, $seg])->fetchColumn();
 $pct = $nSemana ? (int) round($nSemanaOk * 100 / $nSemana) : 0;
 
-$deHoje = $q(sql_demandas("d.responsavel = ? AND d.id IN (SELECT demanda_id FROM ocorrencias WHERE data = ?)", "d.status IN ('concluida','cancelada'), d.titulo"), [$eu, $hoje])->fetchAll();
-$atrasadas = $q(sql_demandas("d.responsavel = ? AND d.status IN ($abertos) AND ((d.prazo IS NOT NULL AND d.prazo < ?) OR (d.prazo IS NULL AND d.ultima_data IS NOT NULL AND d.ultima_data < ?))", 'COALESCE(d.prazo, d.ultima_data)'), [$eu, $hoje, $hoje])->fetchAll();
-$prior = $q(sql_demandas("d.responsavel = ? AND d.status IN ($abertos) AND (d.marcador IN ('Prioridade I','Não prevista') OR d.prioridade = 'alta')", "d.marcador = 'Prioridade I' DESC, d.ultima_data"), [$eu])->fetchAll();
+$deHoje = $q(sql_demandas("d.responsavel = ? AND (d.origem='manual' OR d.na_planilha=1) AND (d.id IN (SELECT demanda_id FROM ocorrencias WHERE data = ?) OR d.prazo = ?) AND d.status <> 'cancelada'", "d.status IN ('concluida','cancelada'), CASE d.marcador WHEN 'Prioridade I' THEN 0 WHEN 'Prioridade II' THEN 1 WHEN 'Atrasado' THEN 2 WHEN 'Postergado' THEN 4 ELSE 3 END, d.titulo"), [$eu, $hoje, $hoje])->fetchAll();
+$atrasadas = $q(sql_demandas("d.responsavel = ? AND (d.origem = 'manual' OR d.na_planilha=1) AND d.status IN ($abertos) AND ((d.prazo IS NOT NULL AND d.prazo < ?) OR (d.prazo IS NULL AND d.ultima_data IS NOT NULL AND d.ultima_data < ?))", 'COALESCE(d.prazo, d.ultima_data)'), [$eu, $hoje, $hoje])->fetchAll();
+$prior = $q(sql_demandas("d.responsavel = ? AND (d.origem = 'manual' OR d.na_planilha=1) AND d.status IN ($abertos) AND (d.marcador IN ('Prioridade I','Prioridade II','Atrasado') OR d.prioridade = 'alta')", "CASE d.marcador WHEN 'Prioridade I' THEN 0 WHEN 'Prioridade II' THEN 1 WHEN 'Atrasado' THEN 2 WHEN 'Postergado' THEN 4 ELSE 3 END, d.ultima_data DESC"), [$eu])->fetchAll();
 $ativ = $q("SELECT h.*, d.titulo FROM historico h JOIN demandas d ON d.id = h.demanda_id WHERE d.responsavel = ? ORDER BY h.id DESC LIMIT 8", [$eu])->fetchAll();
 
 // tira de dias da semana
 $porDia = [];
-foreach ($q("SELECT o.data, COUNT(DISTINCT d.id) n, SUM(d.status IN ('concluida','cancelada')) ok FROM ocorrencias o JOIN demandas d ON d.id = o.demanda_id WHERE d.responsavel = ? AND o.semana = ? AND o.data IS NOT NULL GROUP BY o.data", [$eu, $seg]) as $r) $porDia[$r['data']] = $r;
+foreach ($q("SELECT o.data, COUNT(DISTINCT d.id) n, COUNT(DISTINCT CASE WHEN d.status='concluida' THEN d.id END) ok FROM ocorrencias o JOIN demandas d ON d.id = o.demanda_id WHERE d.responsavel = ? AND o.semana = ? AND d.status <> 'cancelada' AND o.data IS NOT NULL GROUP BY o.data", [$eu, $seg]) as $r) $porDia[$r['data']] = $r;
 $aus = [];
 foreach ($q("SELECT data, texto FROM ausencias WHERE responsavel = ? AND semana = ?", [$eu, $seg]) as $r) $aus[$r['data']] = $r['texto'];
 
@@ -68,7 +68,7 @@ cabecalho('Painel', 'painel');
     <div class="rows"><?php foreach ($deHoje as $d) echo linha_demanda($d); ?></div>
   </section>
   <section class="card">
-    <h2><?= icone('fogo') ?> Prioridades e não previstas <span class="count"><?= count($prior) ?></span></h2>
+    <h2><?= icone('fogo') ?> Prioridades e atrasos <span class="count"><?= count($prior) ?></span></h2>
     <?php if (!$prior): ?><p class="vazio">Nenhuma prioridade em aberto.</p><?php endif; ?>
     <div class="rows"><?php foreach (array_slice($prior, 0, 8) as $d) echo linha_demanda($d); ?></div>
   </section>

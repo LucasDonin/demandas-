@@ -45,7 +45,7 @@ class SprintParser
         foreach ($abas as $aba) {
             $cells = $aba['cells'];
             if (!$cells) continue;
-            $ano = self::anoDaAba($cells);
+            $ano = (int)cfg('ano_sprint', self::anoDaAba($cells));
             $mesAba = self::MESES[self::norm($aba['nome'])] ?? null;
             $bloco = null;
 
@@ -53,12 +53,13 @@ class SprintParser
                 $textoLinha = implode(' ', array_map(fn($c) => $c['v'], $linha));
                 $nl = self::norm($textoLinha);
 
-                if (str_contains($nl, 'sprint semanal')) {
+                if (preg_match('/sprint semanal\s*\|/u', $nl)) {
                     $seg = self::segundaDoBloco($nl, $ano, $mesAba);
                     if (!$seg) { $avisos[] = "Aba {$aba['nome']}, linha $r: não entendi as datas de \"$textoLinha\""; $bloco = null; continue; }
+                    unset($B);
                     $bloco = count($blocos);
                     $blocos[$bloco] = ['segunda' => $seg, 'cols' => null, 'pessoaCol' => null, 'pessoa' => null, 'legenda' => [], 'aba' => $aba['nome']];
-                    $semanas[$seg] = true;
+
                     continue;
                 }
                 if ($bloco === null) continue;
@@ -71,7 +72,11 @@ class SprintParser
                     $n = self::norm($cel['v']);
                     if ($n === 'responsavel' || $n === 'responsaveis') $pessoaCol = $c;
                     foreach (self::DIAS as $dia => $off) if (str_starts_with($n, $dia)) $cab[$c] = $off;
-                    if (str_starts_with($n, 'recorrente')) $cab[$c] = 'R';
+                    // A coluna I é a legenda, não uma coluna de trabalho.
+                    if ($n === 'recorrente' && $cel['fill']) {
+                        $B['legenda'][$cel['fill']] = 'Recorrente';
+                        if ($cel['rgb']) $coresMarcador['Recorrente'] ??= $cel['rgb'];
+                    }
                 }
                 if ($pessoaCol !== null || count($cab) >= 3) {
                     $B['cols'] = $cab;
@@ -86,7 +91,7 @@ class SprintParser
                 $legendaCel = [];
                 foreach ($linha as $c => $cel) {
                     $n = self::norm($cel['v']);
-                    if (isset($marcNorm[$n])) {
+                    if (!isset($B['cols'][$c]) && isset($marcNorm[$n])) {
                         $legendaCel[$c] = true;
                         if ($cel['fill']) {
                             $B['legenda'][$cel['fill']] = $marcNorm[$n];
@@ -98,7 +103,9 @@ class SprintParser
 
                 $pv = trim($linha[$B['pessoaCol']]['v'] ?? '');
                 if ($pv !== '' && !isset($marcNorm[self::norm($pv)])) $B['pessoa'] = $pv;
-                if (!$B['pessoa']) { unset($B); continue; }
+                if (self::norm((string)$B['pessoa']) !== self::norm(eu())) { unset($B); continue; }
+                $B['pessoa'] = eu();
+                $semanas[$B['segunda']] = true;
 
                 foreach ($B['cols'] as $c => $off) {
                     if (isset($legendaCel[$c])) continue;
@@ -159,6 +166,7 @@ class SprintParser
         $mesFim = self::MESES[$m[4]] ?? null;
         $mesIni = ($m[2] ?? '') !== '' ? (self::MESES[$m[2]] ?? $mesFim) : $mesFim;
         if (!$mesFim || !$mesIni) return null;
+        if (empty($m[2]) && (int)$m[1] > (int)$m[3]) $mesIni = $mesFim === 1 ? 12 : $mesFim-1;
         $anoIni = $ano;
         if ($mesIni > $mesFim && $mesAba === $mesFim) $anoIni = $ano - 1;
         if (!checkdate($mesIni, (int) $m[1], $anoIni)) return null;
@@ -226,8 +234,8 @@ class Importer
                 $abas = (new XlsxReader($path))->abas();
             }
             $parsed = SprintParser::parse($abas);
-            if (!$parsed['itens'] && !$parsed['ausencias']) {
-                throw new RuntimeException(implode(' ', $parsed['avisos']) ?: 'Nenhuma demanda encontrada no arquivo.');
+            if (!$parsed['semanas']) {
+                throw new RuntimeException(implode(' ', $parsed['avisos']) ?: 'Nenhum bloco de sprint encontrado para o responsável configurado.');
             }
             return self::aplicar($parsed, $origem, $nomeOriginal);
         } catch (Throwable $e) {
@@ -244,6 +252,8 @@ class Importer
             $agora = agora();
             $autor = 'Planilha';
             $semanas = $p['semanas'];
+            $dono = $db->quote(eu());
+            $escopo = "demanda_id IN (SELECT id FROM demandas WHERE responsavel = $dono AND origem = 'planilha')";
 
             foreach ($p['marcadores'] as $nome => $cor) {
                 $db->prepare('INSERT INTO marcadores (nome, cor) VALUES (?,?) ON CONFLICT(nome) DO UPDATE SET cor = excluded.cor')->execute([$nome, $cor]);
@@ -253,11 +263,11 @@ class Importer
             $antes = [];
             if ($semanas) {
                 $in = implode(',', array_fill(0, count($semanas), '?'));
-                $st = $db->prepare("SELECT demanda_id, semana, data, recorrente FROM ocorrencias WHERE semana IN ($in)");
+                $st = $db->prepare("SELECT demanda_id, semana, data, recorrente, marcador FROM ocorrencias WHERE $escopo AND semana IN ($in)");
                 $st->execute($semanas);
-                foreach ($st as $o) $antes[$o['demanda_id']][self::rotulo($o)] = true;
-                $db->prepare("DELETE FROM ocorrencias WHERE semana IN ($in)")->execute($semanas);
-                $db->prepare("DELETE FROM ausencias WHERE semana IN ($in)")->execute($semanas);
+                foreach ($st as $o) $antes[$o['demanda_id']][self::rotulo($o)] = $o['marcador'];
+                $db->prepare("DELETE FROM ocorrencias WHERE $escopo AND semana IN ($in)")->execute($semanas);
+                $db->prepare("DELETE FROM ausencias WHERE responsavel = $dono AND semana IN ($in)")->execute($semanas);
             }
 
             // agrupa por demanda
@@ -271,7 +281,9 @@ class Importer
 
             foreach ($grupos as $chave => $its) {
                 usort($its, fn($a, $b) => strcmp(($a['data'] ?? $a['semana'] . 'R'), ($b['data'] ?? $b['semana'] . 'R')));
+                // Use a cor de hoje, depois a próxima data ou a última passada.
                 $ult = end($its);
+                foreach ($its as $it) if ($it['data'] >= hoje()) { $ult=$it; break; }
                 $tipo = str_starts_with(SprintParser::norm($ult['titulo']), 'reuniao') ? 'reuniao' : 'tarefa';
                 $sel->execute([$chave]);
                 $d = $sel->fetch();
@@ -295,6 +307,9 @@ class Importer
                 $mud = [];
                 $add = array_diff_key($depois, $antes[$id] ?? []);
                 $rem = array_diff_key($antes[$id] ?? [], $depois);
+                foreach (array_intersect_key($depois, $antes[$id] ?? []) as $k=>$it) {
+                    if ($antes[$id][$k] !== $it['marcador']) $mud[] = self::rotulo($it,true).' → '.($it['marcador'] ?: 'sem marcador');
+                }
                 if ($add) $mud[] = 'agendada para ' . implode(', ', array_map(fn($it) => self::rotulo($it, true), $add));
                 if ($rem) $mud[] = 'saiu de ' . implode(', ', array_map(fn($k) => self::rotuloDeChave($k), array_keys($rem)));
                 if (($d['marcador'] ?? null) !== $ult['marcador']) $mud[] = 'marcador: ' . ($d['marcador'] ?: 'nenhum') . ' → ' . ($ult['marcador'] ?: 'nenhum');
@@ -323,8 +338,8 @@ class Importer
             $db->exec("UPDATE demandas SET
                 primeira_data = (SELECT MIN(COALESCE(data, semana)) FROM ocorrencias o WHERE o.demanda_id = demandas.id),
                 ultima_data   = (SELECT MAX(COALESCE(data, date(semana, '+4 days'))) FROM ocorrencias o WHERE o.demanda_id = demandas.id)
-                WHERE origem = 'planilha'");
-            $sumiram = $db->query("SELECT id FROM demandas WHERE origem = 'planilha' AND na_planilha = 1 AND NOT EXISTS (SELECT 1 FROM ocorrencias o WHERE o.demanda_id = demandas.id)")->fetchAll(PDO::FETCH_COLUMN);
+                WHERE responsavel = $dono AND origem = 'planilha'");
+            $sumiram = $db->query("SELECT id FROM demandas WHERE responsavel = $dono AND origem = 'planilha' AND na_planilha = 1 AND NOT EXISTS (SELECT 1 FROM ocorrencias o WHERE o.demanda_id = demandas.id)")->fetchAll(PDO::FETCH_COLUMN);
             foreach ($sumiram as $id) {
                 registrar((int) $id, 'planilha', 'Não aparece mais na planilha. As anotações e comentários foram mantidos.', $autor);
                 $db->prepare('UPDATE demandas SET na_planilha = 0 WHERE id = ?')->execute([$id]);

@@ -245,3 +245,26 @@ form.sujo .so-sujo { display: inline-flex; }
   .row { grid-template-columns: 10px minmax(0, 1fr) auto; }
   .row-ind, .row-prog { display: none; }
 }
+
+.main{min-width:0}
+.board{display:grid;grid-template-columns:repeat(5,minmax(226px,1fr));gap:12px;overflow-x:auto;padding-bottom:24px}
+.board section{padding:10px;background:var(--panel);border-radius:16px;min-height:48vh;border:1px solid var(--line)}
+.board h2,.ticket div,.rodando{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.board h2{font-size:14px;padding:8px;margin-bottom:10px}
+.board h2 span{color:var(--muted)}
+.board h2:before{content:'';width:9px;height:9px;border-radius:50%;background:#999}
+.board section:nth-child(2) h2:before{background:#77afff}
+.board section:nth-child(3) h2:before{background:#da9cfc}
+.board section:nth-child(4) h2:before{background:#ffb473}
+.board section:last-child h2:before{background:var(--lime)}
+.board section.over{border-color:var(--lime)}
+.ticket,.rodando{background:var(--panel-2);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:10px}
+.ticket{display:grid;gap:12px;cursor:grab;overflow-wrap:anywhere}
+.ticket a{font-size:14px;font-weight:700}
+.ticket small{color:var(--muted);font-variant-numeric:tabular-nums}
+.ticket .vencido{color:var(--red)}
+.ticket progress{width:100%;height:5px;accent-color:var(--lime)}
+.ticket select{min-width:0;flex:1;font-size:12px;padding:6px}
+.ticket .btn{padding:6px;font-size:12px}
+.rodando{flex-wrap:wrap;border-color:var(--lime)}
+.rodando strong{color:var(--lime);font-variant-numeric:tabular-nums}

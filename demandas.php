@@ -3,7 +3,7 @@ require __DIR__ . '/lib/bootstrap.php';
 exigir_login();
 
 $db = db();
-$pessoa = $_GET['pessoa'] ?? eu();
+$pessoa = eu();
 $status = $_GET['status'] ?? 'abertas';
 $marc   = $_GET['marcador'] ?? '';
 $filtro = $_GET['filtro'] ?? '';
@@ -11,8 +11,8 @@ $busca  = trim((string) ($_GET['q'] ?? ''));
 $ordem  = $_GET['ordem'] ?? 'data';
 
 $w = ['1']; $p = [];
-if ($pessoa !== 'todas') { $w[] = 'd.responsavel = ?'; $p[] = $pessoa; }
-if ($status === 'abertas') $w[] = "d.status IN ('nova','andamento','aguardando')";
+$w[]='d.responsavel = ?'; $p[]=eu();
+if ($status === 'abertas') $w[] = "(d.origem='manual' OR d.na_planilha=1) AND d.status IN ('nova','andamento','aguardando','ajustes')";
 elseif (isset(STATUS[$status])) { $w[] = 'd.status = ?'; $p[] = $status; }
 if ($marc === '-') $w[] = 'd.marcador IS NULL';
 elseif ($marc !== '') { $w[] = 'd.marcador = ?'; $p[] = $marc; }
@@ -22,6 +22,7 @@ if ($busca !== '') {
     array_push($p, ...array_fill(0, 5, '%' . $busca . '%'));
 }
 $ordens = [
+    'prioridade'=>['Prioridade da sprint',"CASE d.marcador WHEN 'Prioridade I' THEN 0 WHEN 'Prioridade II' THEN 1 WHEN 'Atrasado' THEN 2 WHEN 'Postergado' THEN 4 ELSE 3 END,d.ultima_data DESC"],
     'data'   => ['Data na planilha', 'd.ultima_data IS NULL, d.ultima_data DESC, d.titulo'],
     'recente'=> ['Alteração recente', 'd.atualizado_em DESC'],
     'prazo'  => ['Prazo', 'd.prazo IS NULL, d.prazo, d.titulo'],
@@ -46,10 +47,7 @@ cabecalho($todas ? 'Todas as demandas' : 'Minhas demandas', $pessoa === eu() ? '
 </div>
 
 <div class="filtros">
-  <div class="seg">
-    <?php foreach (pessoas() as $n): ?><a class="<?= $pessoa === $n ? 'on' : '' ?>" href="<?= h($url(['pessoa' => $n])) ?>"><?= h($n === eu() ? 'Eu' : $n) ?></a><?php endforeach; ?>
-    <a class="<?= $todas ? 'on' : '' ?>" href="<?= h($url(['pessoa' => 'todas'])) ?>">Todos</a>
-  </div>
+
   <div class="seg">
     <a class="<?= $status === 'abertas' ? 'on' : '' ?>" href="<?= h($url(['status' => 'abertas'])) ?>">Em aberto</a>
     <?php foreach (STATUS as $k => $v): ?><a class="<?= $status === $k ? 'on' : '' ?>" href="<?= h($url(['status' => $k])) ?>"><?= h($v) ?></a><?php endforeach; ?>

@@ -4,17 +4,17 @@ exigir_login();
 
 $db = db();
 $seg = segunda_de(preg_match('/^\d{4}-\d\d-\d\d$/', $_GET['semana'] ?? '') ? $_GET['semana'] : hoje());
-$pessoa = $_GET['pessoa'] ?? eu();
+$pessoa = eu();
 $pes = $pessoa === 'todas' ? pessoas() : [$pessoa];
 
 $st = $db->prepare("SELECT o.data, o.recorrente, o.marcador AS oc_marcador, d.id, d.titulo, d.status, d.responsavel, d.progresso, d.tipo,
     (SELECT COUNT(*) FROM notas n WHERE n.demanda_id = d.id) + (SELECT COUNT(*) FROM comentarios c WHERE c.demanda_id = d.id) AS n_anot
-  FROM ocorrencias o JOIN demandas d ON d.id = o.demanda_id WHERE o.semana = ? ORDER BY o.id");
-$st->execute([$seg]);
+  FROM ocorrencias o JOIN demandas d ON d.id = o.demanda_id WHERE o.semana = ? AND d.responsavel = ? ORDER BY CASE o.marcador WHEN 'Prioridade I' THEN 0 WHEN 'Prioridade II' THEN 1 WHEN 'Atrasado' THEN 2 WHEN 'Postergado' THEN 4 ELSE 3 END,o.id");
+$st->execute([$seg,eu()]);
 $grade = [];
 foreach ($st as $r) $grade[$r['responsavel']][$r['recorrente'] ? 'R' : $r['data']][] = $r;
-$st = $db->prepare('SELECT * FROM ausencias WHERE semana = ?');
-$st->execute([$seg]);
+$st = $db->prepare('SELECT * FROM ausencias WHERE semana = ? AND responsavel = ?');
+$st->execute([$seg,eu()]);
 $aus = [];
 foreach ($st as $r) $aus[$r['responsavel']][$r['data']] = $r['texto'];
 $temRec = false;
@@ -31,10 +31,7 @@ cabecalho('Agenda da semana', 'agenda');
   </div>
 </div>
 <div class="filtros">
-  <div class="seg">
-    <?php foreach (pessoas() as $n): ?><a class="<?= $pessoa === $n ? 'on' : '' ?>" href="?semana=<?= h($seg) ?>&pessoa=<?= h(urlencode($n)) ?>"><?= h($n === eu() ? 'Eu' : $n) ?></a><?php endforeach; ?>
-    <a class="<?= $pessoa === 'todas' ? 'on' : '' ?>" href="?semana=<?= h($seg) ?>&pessoa=todas">Todos</a>
-  </div>
+
   <div class="legenda"><?php foreach (array_keys(cfg('marcadores')) as $m) echo chip_marcador($m); ?></div>
 </div>
 
@@ -48,7 +45,7 @@ cabecalho('Agenda da semana', 'agenda');
         <?php foreach ($itens as $it): ?>
           <a class="tk <?= in_array($it['status'], ['concluida', 'cancelada'], true) ? 'tk-feita' : '' ?>" style="--c:<?= h(cor_marcador($it['oc_marcador'])) ?>" href="demanda.php?id=<?= (int) $it['id'] ?>" title="<?= h($it['oc_marcador'] ?: 'Sem marcador') ?>">
             <span class="tk-tit"><?= h($it['titulo']) ?></span>
-            <span class="tk-meta"><?= pill_status($it['status']) ?><?php if ($it['n_anot']): ?><span class="muted"><?= icone('nota') ?><?= (int) $it['n_anot'] ?></span><?php endif; ?></span>
+            <small><?= h($it['oc_marcador'] ?: '') ?></small><span class="tk-meta"><?= pill_status($it['status']) ?><?php if ($it['n_anot']): ?><span class="muted"><?= icone('nota') ?><?= (int) $it['n_anot'] ?></span><?php endif; ?></span>
           </a>
         <?php endforeach; ?>
         <?php if (!$itens && !isset($aus[$n][$d])): ?><p class="vazio small">Sem demandas</p><?php endif; ?>
@@ -57,7 +54,7 @@ cabecalho('Agenda da semana', 'agenda');
     <?php if ($temRec): ?>
       <section class="col"><header><strong>Recorrente</strong><span>toda a semana</span></header>
         <?php foreach ($grade[$n]['R'] ?? [] as $it): ?>
-          <a class="tk" style="--c:<?= h(cor_marcador($it['oc_marcador'])) ?>" href="demanda.php?id=<?= (int) $it['id'] ?>"><span class="tk-tit"><?= h($it['titulo']) ?></span><span class="tk-meta"><?= pill_status($it['status']) ?></span></a>
+          <a class="tk" style="--c:<?= h(cor_marcador($it['oc_marcador'])) ?>" href="demanda.php?id=<?= (int) $it['id'] ?>"><span class="tk-tit"><?= h($it['titulo']) ?></span><small><?= h($it['oc_marcador'] ?: '') ?></small><span class="tk-meta"><?= pill_status($it['status']) ?></span></a>
         <?php endforeach; ?>
       </section>
     <?php endif; ?>

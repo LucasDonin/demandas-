@@ -20,6 +20,7 @@ function icone(string $n): string
         'sair'     => '<path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/>',
         'pin'      => '<path d="M9 3h6l-1 6 4 4H6l4-4z"/><path d="M12 13v8"/>',
         'lixo'     => '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
+        'quadro' => '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16M15 4v16"/>',
         'editar'   => '<path d="M4 20h4L19 9l-4-4L4 16z"/>',
         'seta-e'   => '<path d="M15 5l-7 7 7 7"/>',
         'seta-d'   => '<path d="M9 5l7 7-7 7"/>',
@@ -37,9 +38,9 @@ function cabecalho(string $titulo, string $ativo = ''): void
     $ult = ultima_importacao();
     $nav = [
         'painel'   => ['index.php', 'Painel'],
+        'quadro' => ['quadro.php', 'Kanban'],
         'minhas'   => ['demandas.php', 'Minhas demandas'],
         'agenda'   => ['agenda.php', 'Agenda da semana'],
-        'todas'    => ['demandas.php?pessoa=todas', 'Todas as demandas'],
         'importar' => ['importar.php', 'Importar planilha'],
     ];
     ?><!doctype html>
@@ -50,7 +51,7 @@ function cabecalho(string $titulo, string $ativo = ''): void
 <title><?= h($titulo) ?> · Demandas</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css?v=1">
+<link rel="stylesheet" href="assets/style.css?v=2">
 </head>
 <body>
 <div class="app">
@@ -71,14 +72,18 @@ function cabecalho(string $titulo, string $ativo = ''): void
     </div>
   </aside>
   <main class="main">
+    <?php if ($ult && !$ult['ok']): ?><a class="flash flash-erro" href="importar.php">Última importação falhou. Verificar planilha</a><?php endif; ?>
     <header class="top">
       <form class="busca" action="demandas.php" method="get">
         <?= icone('busca') ?>
-        <input type="hidden" name="pessoa" value="todas"><input type="hidden" name="status" value="todos">
+        <input type="hidden" name="status" value="todos">
         <input name="q" placeholder="Buscar demanda, anotação ou comentário" value="<?= h($_GET['q'] ?? '') ?>">
       </form>
       <a class="btn btn-lime" href="nova.php"><?= icone('mais') ?> Nova demanda</a>
     </header>
+    <?php $rodando=db()->query('SELECT d.id,d.titulo,t.inicio FROM tempos t JOIN demandas d ON d.id=t.demanda_id WHERE t.fim IS NULL AND d.responsavel='.db()->quote(eu()))->fetch(); if ($rodando): ?>
+    <form class="rodando" method="post" action="quadro.php"><?= csrf_field() ?><input type="hidden" name="id" value="<?= (int)$rodando['id'] ?>"><a href="demanda.php?id=<?= (int)$rodando['id'] ?>"><?= h($rodando['titulo']) ?></a><strong data-tempo="<?= max(0,time()-$rodando['inicio']) ?>"></strong><button class="btn" name="op" value="parar">Parar</button></form>
+    <?php endif; ?>
     <?php if ($f): ?><div class="flash flash-<?= h($f[1]) ?>"><?= h($f[0]) ?></div><?php endif; ?>
 <?php
 }
@@ -88,7 +93,23 @@ function rodape(): void
     ?>
   </main>
 </div>
-<script src="assets/app.js?v=1"></script>
+<script src="assets/app.js?v=2"></script>
+<?php if (in_array(basename($_SERVER['SCRIPT_NAME']), ['index.php','agenda.php','quadro.php','demandas.php'],true) && cfg('planilha_url') && cfg('auto_sync_horas')>0): ?>
+<script>
+(() => {
+ let editando=false, arrastando=false;
+ document.addEventListener('input',()=>editando=true);
+ document.addEventListener('dragstart',()=>arrastando=true);
+ document.addEventListener('dragend',()=>arrastando=false);
+ const inicio=Date.now();
+ function atualizar(){
+   if (!document.hidden && !editando && !arrastando && Date.now()-inicio>=300000) location.reload();
+ }
+ setInterval(atualizar,15000);
+ document.addEventListener('visibilitychange',atualizar);
+})();
+</script>
+<?php endif; ?>
 </body>
 </html>
 <?php

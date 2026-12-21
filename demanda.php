@@ -4,8 +4,8 @@ exigir_login();
 
 $db = db();
 $id = (int) ($_GET['id'] ?? 0);
-$st = $db->prepare('SELECT * FROM demandas WHERE id = ?');
-$st->execute([$id]);
+$st = $db->prepare('SELECT * FROM demandas WHERE id = ? AND responsavel = ?');
+$st->execute([$id,eu()]);
 $d = $st->fetch();
 if (!$d) { flash('Demanda não encontrada.', 'erro'); voltar('demandas.php'); }
 $get = function (string $sql) use ($db, $id) { $s = $db->prepare($sql); $s->execute([$id]); return $s->fetchAll(); };

@@ -24,3 +24,29 @@ document.querySelectorAll('textarea[data-auto]').forEach(function (t) {
 });
 var drop = document.querySelector('.drop input');
 if (drop) drop.addEventListener('change', function () { if (drop.files[0]) drop.nextElementSibling.textContent = drop.files[0].name; });
+
+let ticket;
+document.querySelectorAll('.ticket').forEach(el=>{
+  el.ondragstart=e=>{ticket=el;e.dataTransfer.setData('text/plain',el.elements.id.value)};
+  el.ondragend=()=>{ticket=null;document.querySelectorAll('.over').forEach(c=>c.classList.remove('over'))};
+});
+document.querySelectorAll('[data-col]').forEach(col=>{
+  col.ondragover=e=>{if(ticket){e.preventDefault();col.classList.add('over')}};
+  col.ondragleave=e=>{if(!col.contains(e.relatedTarget))col.classList.remove('over')};
+  col.ondrop=e=>{
+    e.preventDefault();
+    if(!ticket)return;
+    ticket.elements.namedItem('status').value=col.dataset.col;
+    ticket.requestSubmit(ticket.querySelector('[value=mover]'));
+  };
+});
+document.querySelectorAll('[data-tempo]').forEach(el=>{
+  const start=Date.now()-Number(el.dataset.tempo)*1000;
+  const tick=()=>{const s=Math.floor((Date.now()-start)/1000);el.textContent=[Math.floor(s/3600),Math.floor(s/60)%60,s%60].map(n=>String(n).padStart(2,'0')).join(':')};
+  tick();setInterval(tick,1000);
+});
+document.addEventListener('keydown',e=>{
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'&&document.querySelector('.busca input[name=q]')){
+    e.preventDefault();document.querySelector('.busca input[name=q]').focus();
+  }
+});

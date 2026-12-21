@@ -5,7 +5,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     csrf_check();
     $tit = trim((string) ($_POST['titulo'] ?? ''));
     if ($tit === '') { flash('Dê um título para a demanda.', 'erro'); voltar('nova.php'); }
-    $resp = trim((string) ($_POST['responsavel'] ?? '')) ?: eu();
+    $resp = eu();
     $prazo = preg_match('/^\d{4}-\d\d-\d\d$/', $_POST['prazo'] ?? '') ? $_POST['prazo'] : null;
     $marc = array_key_exists($_POST['marcador'] ?? '', cfg('marcadores')) ? $_POST['marcador'] : null;
     db()->prepare('INSERT INTO demandas (chave, titulo, responsavel, origem, marcador, prazo, descricao, na_planilha, criado_em, atualizado_em) VALUES (NULL,?,?,?,?,?,?,0,?,?)')

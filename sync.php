@@ -12,8 +12,20 @@ if (PHP_SAPI !== 'cli') {
     }
 }
 try {
+    $lock = fopen(dirname(cfg('db')).'/sprint.lock','c');
+    if (!$lock || !flock($lock, LOCK_EX)) throw new RuntimeException('Falha ao reservar a sincronização.');
     $r = Importer::sincronizarLink();
+    touch(dirname(cfg('db')).'/sprint-v3.ok');
+    flock($lock, LOCK_UN);
+    fclose($lock);
     echo "OK: {$r['novas']} novas, {$r['atualizadas']} atualizadas, {$r['ocorrencias']} itens em {$r['semanas']} semanas.\n";
+    if (PHP_SAPI === 'cli') {
+        $q = db()->prepare("SELECT COALESCE(o.marcador, 'Sem marcador') AS etiqueta,COUNT(*) AS total
+            FROM ocorrencias o JOIN demandas d ON o.demanda_id=d.id
+            WHERE d.responsavel=? AND o.semana=? GROUP BY o.marcador ORDER BY etiqueta");
+        $q->execute([eu(),segunda_de(hoje())]);
+        foreach ($q as $linha) echo $linha['etiqueta'].' = '.$linha['total'].PHP_EOL;
+    }
 } catch (Throwable $e) {
     if (PHP_SAPI !== 'cli') http_response_code(500);
     echo 'ERRO: ' . $e->getMessage() . "\n";

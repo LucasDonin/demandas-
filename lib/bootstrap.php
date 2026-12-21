@@ -2,13 +2,20 @@
 declare(strict_types=1);
 
 $GLOBALS['CFG'] = require __DIR__ . '/../config.php';
+// A fonte é a Sprint de Marketing 2026, inclusive nas semanas de virada de mês.
+$GLOBALS['CFG']['ano_sprint'] ??= 2026;
+$GLOBALS['CFG']['marcadores'] = [
+    'Prioridade I'=>'#e06666', 'Prioridade II'=>'#f6b26b', 'Padrão'=>'#6fa8dc',
+    'Recorrente'=>'#93c47d', 'Postergado'=>'#b4a7d6', 'Atrasado'=>'#999999'
+] + $GLOBALS['CFG']['marcadores'];
+$GLOBALS['CFG']['ausencias'] = array_merge($GLOBALS['CFG']['ausencias'], ['Natal','Réveillon','Reveillon','Ano Novo','Viagem']);
 date_default_timezone_set(cfg('timezone', 'America/Sao_Paulo'));
 mb_internal_encoding('UTF-8');
 
 if (PHP_SAPI !== 'cli' && session_status() === PHP_SESSION_NONE) {
-    session_name('demandas_sess');
+    session_name('donin_demandas_v2');
     session_set_cookie_params([
-        'httponly' => true,
+        'httponly' => true, 'path' => rtrim(dirname($_SERVER['SCRIPT_NAME']), '/') . '/',
         'samesite' => 'Lax',
         'secure'   => (($_SERVER['HTTPS'] ?? '') !== '' && $_SERVER['HTTPS'] !== 'off'),
     ]);
@@ -23,10 +30,11 @@ const STATUS = [
     'nova'       => 'A fazer',
     'andamento'  => 'Em andamento',
     'aguardando' => 'Aguardando',
+    'ajustes' => 'Ajustes',
     'concluida'  => 'Concluída',
     'cancelada'  => 'Cancelada',
 ];
-const STATUS_ABERTOS = ['nova', 'andamento', 'aguardando'];
+const STATUS_ABERTOS = ['nova', 'andamento', 'aguardando', 'ajustes'];
 const PRIORIDADES = ['' => 'Sem prioridade', 'alta' => 'Alta', 'media' => 'Média', 'baixa' => 'Baixa'];
 const DIAS_CURTOS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 const DIAS_LONGOS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
@@ -119,6 +127,17 @@ CREATE TABLE IF NOT EXISTS checklist (
     feito INTEGER NOT NULL DEFAULT 0,
     ordem INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS tempos (
+ id INTEGER PRIMARY KEY, demanda_id INTEGER NOT NULL REFERENCES demandas(id) ON DELETE CASCADE,
+ inicio INTEGER NOT NULL, fim INTEGER
+);
+CREATE UNIQUE INDEX IF NOT EXISTS um_timer ON tempos((1)) WHERE fim IS NULL;
+CREATE INDEX IF NOT EXISTS tempos_dem ON tempos(demanda_id);
+CREATE TRIGGER IF NOT EXISTS fechar_timer AFTER UPDATE OF status ON demandas
+WHEN NEW.status IN ('concluida','cancelada')
+BEGIN
+ UPDATE tempos SET fim=CAST(strftime('%s','now') AS INTEGER) WHERE demanda_id=NEW.id AND fim IS NULL;
+END;
 CREATE TABLE IF NOT EXISTS historico (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     demanda_id INTEGER NOT NULL REFERENCES demandas(id) ON DELETE CASCADE,
@@ -178,7 +197,10 @@ function senha_confere(string $digitada): bool
 }
 function exigir_login(): void
 {
-    if (!empty($_SESSION['logado'])) return;
+    if (!empty($_SESSION['logado'])) {
+        if ($_SERVER['REQUEST_METHOD']==='GET' && in_array(basename($_SERVER['SCRIPT_NAME']), ['index.php','quadro.php','agenda.php','demandas.php'],true)) auto_sync();
+        return;
+    }
     header('Location: login.php?volta=' . urlencode($_SERVER['REQUEST_URI'] ?? 'index.php'));
     exit;
 }
@@ -239,13 +261,7 @@ function chip_marcador(?string $nome): string
 function pill_status(string $s): string { return '<span class="st st-' . h($s) . '">' . h(STATUS[$s] ?? $s) . '</span>'; }
 
 /* ---------- consultas ---------- */
-function pessoas(): array
-{
-    $l = db()->query('SELECT DISTINCT responsavel FROM demandas ORDER BY responsavel')->fetchAll(PDO::FETCH_COLUMN);
-    if (!in_array(eu(), $l, true)) array_unshift($l, eu());
-    usort($l, fn($a, $b) => ($b === eu()) <=> ($a === eu()) ?: strcmp($a, $b));
-    return $l;
-}
+function pessoas(): array { return [eu()]; }
 
 function ultima_importacao(?string $origem = null): ?array
 {
@@ -253,14 +269,18 @@ function ultima_importacao(?string $origem = null): ?array
     return db()->query($sql)->fetch() ?: null;
 }
 
-/** Sincroniza sozinho se a última sincronização pela URL for antiga. Falha em silêncio. */
+// No máximo uma consulta por intervalo, mesmo com várias abas abertas.
 function auto_sync(): void
 {
-    $horas = (float) cfg('auto_sync_horas', 0);
-    if ($horas <= 0 || !cfg('planilha_url')) return;
-    $u = db()->query("SELECT criado_em FROM importacoes WHERE origem = 'link' ORDER BY id DESC LIMIT 1")->fetchColumn();
-    if ($u && (time() - strtotime($u)) < $horas * 3600) return;
-    if (!empty($_SESSION['auto_sync_tentou']) && time() - $_SESSION['auto_sync_tentou'] < 600) return;
-    $_SESSION['auto_sync_tentou'] = time();
-    try { Importer::sincronizarLink(); } catch (Throwable $e) { /* registrado em importacoes */ }
+    if (!cfg('planilha_url') || cfg('auto_sync_horas',0)<=0) return;
+    $lock = @fopen(dirname(cfg('db')).'/sprint.lock','c');
+    if (!$lock || !flock($lock, LOCK_EX|LOCK_NB)) return;
+    try {
+        $u = ultima_importacao('link');
+        if ($u && time()-strtotime($u['criado_em']) < 300 && is_file(dirname(cfg('db')).'/sprint-v3.ok')) return;
+        Importer::sincronizarLink();
+        touch(dirname(cfg('db')).'/sprint-v3.ok');
+    } catch (Throwable $e) {
+        flash('A sincronização falhou. Confira Importar planilha.','erro');
+    } finally { flock($lock, LOCK_UN); fclose($lock); }
 }
