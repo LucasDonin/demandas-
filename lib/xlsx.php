@@ -11,6 +11,7 @@ class XlsxReader
     private ZipArchive $zip;
     private array $shared = [];
     private array $xf = [];
+    private array $tema = [];
     private const NS_R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 
     public function __construct(string $path)
@@ -20,6 +21,7 @@ class XlsxReader
             throw new RuntimeException('O arquivo não é um .xlsx válido.');
         }
         $this->loadShared();
+        $this->loadTheme();
         $this->loadStyles();
     }
 
@@ -46,6 +48,21 @@ class XlsxReader
         foreach ($x->si as $si) $this->shared[] = self::texto($si);
     }
 
+    /** Índices de SpreadsheetML, em ordem diferente dos nós dk1/lt1 do tema. */
+    private function loadTheme(): void
+    {
+        $theme = $this->xml('xl/theme/theme1.xml');
+        if ($theme === null) return;
+        $keys = ['lt1','dk1','lt2','dk2','accent1','accent2','accent3','accent4','accent5','accent6','hlink','folHlink'];
+        foreach ($keys as $i => $key) {
+            $nodes=$theme->xpath('//*[local-name()="clrScheme"]/*[local-name()="'.$key.'"]/*');
+            if (empty($nodes)) continue;
+            $attrs=$nodes[0]->attributes();
+            $hex=strtoupper((string)($attrs['lastClr'] ?? $attrs['val'] ?? ''));
+            if (preg_match('/^[0-9A-F]{6}$/D',$hex)) $this->tema[$i]=$hex;
+        }
+    }
+
     private function loadStyles(): void
     {
         $x = $this->xml('xl/styles.xml');
@@ -53,7 +70,7 @@ class XlsxReader
         $fills = [];
         if (isset($x->fills)) {
             foreach ($x->fills->fill as $f) {
-                $fills[] = self::fillInfo($f);
+                $fills[] = $this->fillInfo($f);
             }
         }
         $fonts = [];
@@ -80,7 +97,7 @@ class XlsxReader
     }
 
     /** @return array{0:?string,1:?string} [chave de comparação, cor #rrggbb se conhecida] */
-    private static function fillInfo(SimpleXMLElement $f): array
+    private function fillInfo(SimpleXMLElement $f): array
     {
         if (!isset($f->patternFill)) return [null, null];
         $p = $f->patternFill;
@@ -94,7 +111,16 @@ class XlsxReader
             if ($rgb === 'FFFFFF') return [null, null];
             return ['rgb:' . $rgb, '#' . strtolower($rgb)];
         }
-        if (isset($c['theme'])) return ['theme:' . (string) $c['theme'] . ':' . (string) ($c['tint'] ?? '0'), null];
+        if (isset($c['theme'])) {
+            $i=(int)$c['theme'];
+            $tint=(float)($c['tint'] ?? 0);
+            if (isset($this->tema[$i]) && $tint==0.0) {
+                $hex=$this->tema[$i];
+                if ($hex==='FFFFFF') return [null,null];
+                return ['rgb:'.$hex, '#'.strtolower($hex)];
+            }
+            return ['theme:'.$i.':'.$tint, null];
+        }
         if (isset($c['indexed'])) {
             $i = (string) $c['indexed'];
             if ($i === '64' || $i === '9' || $i === '1') return [null, null];
