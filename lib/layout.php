@@ -144,7 +144,7 @@ function cabecalho(string $titulo, string $ativo = ''): void
       <a class="btn btn-lime" href="nova.php?semana=<?= semana_painel() ?>"><?= icone('mais') ?> Nova demanda</a>
     </header>
     <?php $rodando=db()->query('SELECT d.id,d.titulo,t.inicio FROM tempos t JOIN demandas d ON d.id=t.demanda_id WHERE t.fim IS NULL AND d.responsavel='.db()->quote(eu()))->fetch(); if ($rodando): ?>
-    <form class="rodando" method="post" action="quadro.php?semana=<?= semana_painel() ?>"><?= csrf_field() ?><input type="hidden" name="id" value="<?= (int)$rodando['id'] ?>"><a href="demanda.php?semana=<?= semana_painel() ?>&amp;id=<?= (int)$rodando['id'] ?>"><?= h($rodando['titulo']) ?></a><strong data-tempo="<?= max(0,time()-$rodando['inicio']) ?>"></strong><button class="btn" name="op" value="parar">Parar</button></form>
+    <form class="rodando" method="post"<?php if ($ativo !== 'quadro'): ?> action="quadro.php?semana=<?= semana_painel() ?>"<?php endif; ?>><?= csrf_field() ?><input type="hidden" name="id" value="<?= (int)$rodando['id'] ?>"><a href="demanda.php?semana=<?= semana_painel() ?>&amp;id=<?= (int)$rodando['id'] ?>"><?= h($rodando['titulo']) ?></a><strong data-tempo="<?= max(0,time()-$rodando['inicio']) ?>"></strong><button class="btn" name="op" value="parar">Parar</button></form>
     <?php endif; ?>
     <?php if ($f): ?><div class="flash flash-<?= h($f[1]) ?>"><?= h($f[0]) ?></div><?php endif; ?>
 <?php
