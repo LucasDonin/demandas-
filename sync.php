@@ -11,13 +11,18 @@ if (PHP_SAPI !== 'cli') {
         exit("Token inválido. Defina sync_token em config.local.php ou DEMANDAS_SYNC_TOKEN.\n");
     }
 }
-try {
-    $lock = fopen(dirname(cfg('db')).'/sprint.lock','c');
+
+function sincronizar_painel(): void
+{
+    $lock = fopen(arquivo_sprint('sprint.lock'), 'c');
     if (!$lock || !flock($lock, LOCK_EX)) throw new RuntimeException('Falha ao reservar a sincronização.');
-    $r = Importer::sincronizarLink();
-    touch(dirname(cfg('db')).'/sprint-v3.ok');
-    flock($lock, LOCK_UN);
-    fclose($lock);
+    try {
+        $r = Importer::sincronizarLink();
+        touch(arquivo_sprint('sprint-v3.ok'));
+    } finally {
+        flock($lock, LOCK_UN);
+        fclose($lock);
+    }
     echo "OK: {$r['novas']} novas, {$r['atualizadas']} atualizadas, {$r['ocorrencias']} itens em {$r['semanas']} semanas.\n";
     if (PHP_SAPI === 'cli') {
         $q = db()->prepare("SELECT COALESCE(o.marcador, 'Sem marcador') AS etiqueta,COUNT(*) AS total
@@ -29,8 +34,24 @@ try {
         echo 'Células com briefing = '.$notas->fetchColumn().PHP_EOL;
         foreach ($q as $linha) echo $linha['etiqueta'].' = '.$linha['total'].PHP_EOL;
     }
-} catch (Throwable $e) {
-    if (PHP_SAPI !== 'cli') http_response_code(500);
-    echo 'ERRO: ' . $e->getMessage() . "\n";
-    exit(1);
 }
+
+// O cron continua mesmo se uma das pautas falhar.
+$principal = $GLOBALS['CFG'];
+$perfis = ['principal'];
+if (PHP_SAPI === 'cli' && is_file(__DIR__.'/config.debora.php')) $perfis[] = 'debora';
+$falha = false;
+foreach ($perfis as $perfil) {
+    try {
+        $GLOBALS['CFG'] = $perfil === 'debora' ? perfil_debora($principal) : $principal;
+        if (PHP_SAPI === 'cli') echo eu() . PHP_EOL;
+        sincronizar_painel();
+    } catch (Throwable $e) {
+        $falha = true;
+        if (PHP_SAPI !== 'cli') http_response_code(500);
+        echo 'ERRO: ' . $e->getMessage() . PHP_EOL;
+    } finally {
+        $GLOBALS['CFG'] = $principal;
+    }
+}
+if ($falha) exit(1);

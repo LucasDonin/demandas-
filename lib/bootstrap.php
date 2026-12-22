@@ -12,8 +12,15 @@ $GLOBALS['CFG']['ausencias'] = array_merge($GLOBALS['CFG']['ausencias'], ['Natal
 date_default_timezone_set(cfg('timezone', 'America/Sao_Paulo'));
 mb_internal_encoding('UTF-8');
 
+require_once __DIR__ . '/perfis.php';
+$GLOBALS['CFG']['perfil'] = 'principal';
+if (defined('PAINEL_DEBORA') && PAINEL_DEBORA) {
+    $GLOBALS['CFG'] = perfil_debora($GLOBALS['CFG']);
+}
+
 if (PHP_SAPI !== 'cli' && session_status() === PHP_SESSION_NONE) {
-    session_name('donin_demandas_v2');
+    ini_set('session.use_strict_mode', '1');
+    session_name(cfg('perfil') === 'debora' ? 'donin_demandas_debora' : 'donin_demandas_v2');
     session_set_cookie_params([
         'httponly' => true, 'path' => rtrim(dirname($_SERVER['SCRIPT_NAME']), '/') . '/',
         'samesite' => 'Lax',
@@ -49,20 +56,25 @@ function hoje(): string { return date('Y-m-d'); }
 function db(): PDO
 {
     static $pdo = null;
-    if ($pdo) return $pdo;
+    static $aberto = null;
     $path = cfg('db');
-    $novo = !file_exists($path);
+    if ($pdo && $aberto === $path) return $pdo;
     $pdo = new PDO('sqlite:' . $path);
     $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
     $pdo->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
     $pdo->exec('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;');
     migrar($pdo);
+    $aberto = $path;
     return $pdo;
 }
 
 function migrar(PDO $pdo): void
 {
     $pdo->exec(<<<SQL
+CREATE TABLE IF NOT EXISTS dispositivos (
+    chave TEXT PRIMARY KEY,
+    expira INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS demandas (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     chave TEXT UNIQUE,
@@ -182,7 +194,7 @@ function csrf_token(): string
 function csrf_field(): string { return '<input type="hidden" name="_t" value="' . h(csrf_token()) . '">'; }
 function csrf_check(): void
 {
-    if (!hash_equals($_SESSION['csrf'] ?? '', (string) ($_POST['_t'] ?? ''))) {
+    if (empty($_SESSION['csrf']) || !hash_equals($_SESSION['csrf'], (string) ($_POST['_t'] ?? ''))) {
         http_response_code(400);
         exit('Sessão expirada. Volte e tente de novo.');
     }
@@ -197,7 +209,7 @@ function senha_confere(string $digitada): bool
 }
 function exigir_login(): void
 {
-    if (!empty($_SESSION['logado'])) {
+    if (autenticado()) {
         if ($_SERVER['REQUEST_METHOD']==='GET' && in_array(basename($_SERVER['SCRIPT_NAME']), ['index.php','quadro.php','agenda.php','demandas.php'],true)) auto_sync();
         return;
     }
@@ -273,13 +285,13 @@ function ultima_importacao(?string $origem = null): ?array
 function auto_sync(): void
 {
     if (!cfg('planilha_url') || cfg('auto_sync_horas',0)<=0) return;
-    $lock = @fopen(dirname(cfg('db')).'/sprint.lock','c');
+    $lock = @fopen(arquivo_sprint('sprint.lock'),'c');
     if (!$lock || !flock($lock, LOCK_EX|LOCK_NB)) return;
     try {
         $u = ultima_importacao('link');
-        if ($u && time()-strtotime($u['criado_em']) < 300 && is_file(dirname(cfg('db')).'/sprint-v3.ok')) return;
+        if ($u && time()-strtotime($u['criado_em']) < 300 && is_file(arquivo_sprint('sprint-v3.ok'))) return;
         Importer::sincronizarLink();
-        touch(dirname(cfg('db')).'/sprint-v3.ok');
+        touch(arquivo_sprint('sprint-v3.ok'));
     } catch (Throwable $e) {
         flash('A sincronização falhou. Confira Importar planilha.','erro');
     } finally { flock($lock, LOCK_UN); fclose($lock); }

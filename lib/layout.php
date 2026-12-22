@@ -113,12 +113,12 @@ function cabecalho(string $titulo, string $ativo = ''): void
 <title><?= h($titulo) ?> · Demandas</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css?v=2">
+<link rel="stylesheet" href="<?= pasta_assets() ?>style.css?v=2">
 </head>
 <body>
 <div class="app">
   <aside class="side">
-    <a class="logo" href="index.php?semana=<?= semana_painel() ?>"><span class="logo-mark"><?= icone('check') ?></span><span>Demandas</span></a>
+    <a class="logo" href="index.php?semana=<?= semana_painel() ?>"><span class="logo-mark"><?= icone('check') ?></span><span>Demandas<?php if (cfg('perfil') === 'debora'): ?><small style="display:block;font-size:12px;color:var(--muted)">Débora</small><?php endif; ?></span></a>
     <nav>
       <?php foreach ($nav as $k => [$url, $rot]): ?>
         <a href="<?= h(em_semana($url)) ?>" class="<?= $ativo === $k ? 'on' : '' ?>"><?= icone($k) ?><span><?= h($rot) ?></span></a>
@@ -155,7 +155,7 @@ function rodape(): void
     ?>
   </main>
 </div>
-<script src="assets/app.js?v=2"></script>
+<script src="<?= pasta_assets() ?>app.js?v=2"></script>
 <?php if (in_array(basename($_SERVER['SCRIPT_NAME']), ['index.php','agenda.php','quadro.php','demandas.php'],true) && cfg('planilha_url') && cfg('auto_sync_horas')>0): ?>
 <script>
 (() => {
